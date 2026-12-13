@@ -1,0 +1,34 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from slurm_campaign import initialize, submit, status, worker, load, parse_sacct
+
+class Campaign(unittest.TestCase):
+    def test_recover(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            model=p/"model.py"
+            model.write_text('import json\nx=json.load(open("parameters.json"))["x"]\njson.dump({"responses":[x*x]},open("responses.json","w"))\n')
+            spec={"parameters":["x"],"responses":["y"],"identity":{"solver_revision":"t","configuration_id":"t","data_id":"t","environment_id":"t","seed":1},"command":[sys.executable,"model.py"],"inputs":{"model.py":str(model)},"deterministic":True}
+            root=p/"campaign"
+            initialize(root,spec,[[1],[2],[3]],2,1,"01:00:00")
+            no_query=lambda *a,**k:""
+            fake=lambda *a,**k:"123"
+            self.assertEqual(submit(root,query=no_query,execute=fake)["indices"],[0,1,2])
+            worker(root,0)
+            query=lambda *a,**k:"123_0|COMPLETED|0:0\n123_1|FAILED|1:0\n123_2|RUNNING|0:0\n123_2.batch|RUNNING|0:0\n"
+            self.assertEqual([r["state"] for r in status(root,query)["rows"]],["VERIFIED","FAILED","RUNNING"])
+            self.assertEqual(submit(root,True,query,lambda *a,**k:"124")["indices"],[1])
+            self.assertEqual(worker(root,1)["receipt"]["responses"],[4])
+            self.assertEqual(parse_sacct("123_1|CANCELLED by 12|0:0\n","123"),{1:"CANCELLED"})
+            root2=p/"ambiguous"
+            initialize(root2,spec,[[1]],1,1,"01:00:00")
+            def broken(*a,**k): raise RuntimeError("lost reply")
+            with self.assertRaises(RuntimeError): submit(root2,query=no_query,execute=broken)
+            self.assertTrue(status(root2,no_query)["uncertain_submission"])
+            with self.assertRaises(RuntimeError): submit(root2,True,no_query,fake)
+            (root2/"points.json").write_text("[[99]]")
+            with self.assertRaises(RuntimeError): load(root2)
+if __name__=="__main__":unittest.main()
