@@ -1,25 +1,100 @@
-name: EONOpt C++ checks
+name: EONOpt verification
 on:
   push:
+    branches: [main, eopt-01-15]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   core:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 2
       - run: ctest --test-dir build -C Release --output-on-failure
   optional-backends:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: NLOPT
+            packages: libnlopt-dev
+          - name: CERES
+            packages: libceres-dev
+          - name: OPENTURNS
+            packages: libopenturns-dev
+          - name: IPOPT
+            packages: coinor-libipopt-dev pkg-config
+          - name: PAGMO
+            packages: libpagmo-dev
+          - name: PETSC
+            packages: libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libnlopt-dev libceres-dev libopenturns-dev
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEONOPT_WITH_NLOPT=ON -DEONOPT_WITH_CERES=ON -DEONOPT_WITH_OPENTURNS=ON
+      - run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEONOPT_WITH_${{ matrix.name }}=ON
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
+  integration:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: cardio
+            repo: saitoasukakawaii/EONCardio0D
+            sha: 3329fa094dbba0f915df2b59367bf9c9a48dc289
+          - kind: mesh
+            repo: saitoasukakawaii/EONMesh
+            sha: 776b7be71d05ee36279392ed526c6c0835c68453
+          - kind: sim
+            repo: saitoasukakawaii/EONSim-new
+            sha: 9b871e446e9a9c592b371c6e89871a089b44dcd4
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
+          path: upstream
+          persist-credentials: false
+      - if: matrix.kind == 'cardio'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libyaml-cpp-dev libjsoncpp-dev
+          cmake -S upstream -B upstream/build -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build upstream/build --target eon-cardio0d --parallel 2
+          python tools/integration_smoke.py cardio upstream upstream/build/eon-cardio0d ${{ matrix.sha }} --root runs
+      - if: matrix.kind == 'mesh'
+        run: |
+          python -m pip install ./upstream
+          python tools/integration_smoke.py mesh upstream "$(command -v eonmesh)" ${{ matrix.sha }} --root runs
+      - if: matrix.kind == 'sim'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpetsc-real-dev libopenmpi-dev openmpi-bin libyaml-cpp-dev libmetis-dev libhdf5-openmpi-dev libopenblas-dev liblapack-dev pkg-config ninja-build
+          cmake -S upstream -B upstream/build -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build upstream/build --target eonsim --parallel 2
+          python tools/integration_smoke.py sim upstream upstream/build/eonsim ${{ matrix.sha }} --root runs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ matrix.kind }}-receipts
+          path: |
+            runs/**/receipt.json
+            runs/**/request.json
+          if-no-files-found: warn
