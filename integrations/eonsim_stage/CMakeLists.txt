@@ -142,3 +142,7 @@ add_test(NAME fsi_owned_material_restore_mpi4 COMMAND "${MPIEXEC_EXECUTABLE}" ${
 set_tests_properties(fsi_owned_material_restore_mpi4 PROPERTIES FIXTURES_REQUIRED "action_scaled;owned_material_export" TIMEOUT 480)
 add_test(NAME fsi_owned_material_posterior_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-material-posterior" posterior ${MPIEXEC_POSTFLAGS})
 set_tests_properties(fsi_owned_material_posterior_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 600)
+
+# Distinct merged MOPT + distributed material history gate.
+add_test(NAME fsi_owned_history_tensor_bdf2_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-history-tensor-bdf2" tensor-bdf2 ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_owned_history_tensor_bdf2_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 480)
