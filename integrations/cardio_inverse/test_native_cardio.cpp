@@ -157,7 +157,7 @@ void inverse0(std::ostream& raw){
     const double held=error(final.data,hold),relative=std::abs(result.parameters[0]/r-1.);
     gate(result.stop==opt::StopReason::converged&&relative<1e-5&&result.objective<1e-8*initial&&held<1e-9,"0D inverse");
     report(raw,"0d_holdout",final.data,hold);
-    std::cout<<"CARDIO_INVERSE kind=0d parameter_error="<<relative<<" initial="<<initial<<" final="<<result.objective
+    std::cout<<"CARDIO_INVERSE kind=0d R="<<result.parameters[0]<<" truth_R="<<r<<" parameter_error="<<relative<<" initial="<<initial<<" final="<<result.objective
         <<" heldout="<<held<<" mass="<<final.mass<<" evaluations="<<result.evaluations<<" PASS\n";
 }
 void inverse1(std::ostream& raw){
@@ -171,7 +171,7 @@ void inverse1(std::ostream& raw){
     const double held=error(final.data,hold),relative=std::abs(result.parameters[0]/truth-1.);
     gate(initial>0.&&result.stop==opt::StopReason::converged&&relative<1e-4&&result.objective<1e-6*initial&&held<1e-6,"native 1D stiffness inverse");
     report(raw,"1d_holdout",final.data,hold);
-    std::cout<<"CARDIO_INVERSE kind=1d parameter_error="<<relative<<" initial="<<initial<<" final="<<result.objective
+    std::cout<<"CARDIO_INVERSE kind=1d E_pa="<<reference_E*result.parameters[0]<<" truth_E_pa="<<reference_E*truth<<" parameter_error="<<relative<<" initial="<<initial<<" final="<<result.objective
         <<" heldout="<<held<<" mass="<<final.mass<<" evaluations="<<result.evaluations<<" PASS\n";
 }
 void inverse_joint(std::ostream& raw){
@@ -193,7 +193,7 @@ void inverse_joint(std::ostream& raw){
     const double e=std::max(std::abs(result.parameters[0]/R-1.),std::abs(result.parameters[1]/E-1.)),he=error(final.data,held);
     gate(result.stop==opt::StopReason::converged&&e<.003&&result.objective<1e-4*initial&&he<1e-3*initial_held,"native joint inverse");
     report(raw,"joint_holdout",final.data,held);
-    std::cout<<"CARDIO_INVERSE kind=joint parameter_error="<<e<<" initial="<<initial<<" final="<<result.objective
+    std::cout<<"CARDIO_INVERSE kind=joint R="<<result.parameters[0]<<" truth_R="<<R<<" E_pa="<<reference_E*result.parameters[1]<<" truth_E_pa="<<reference_E*E<<" parameter_error="<<e<<" initial="<<initial<<" final="<<result.objective
         <<" heldout="<<he<<" heldout_initial="<<initial_held<<" mass="<<final.mass<<" junction="<<final.junction
         <<" evaluations="<<result.evaluations<<" model_trials_last="<<final.trials<<" PASS\n";
 }
@@ -206,16 +206,25 @@ void discrepancy(std::ostream& raw){
         pairs.push_back({std::to_string(int(a)),{zero_d(1.37,.08,a,false).data,one_d(1.18,a).data}});
     }
     const auto fit=opt::fit_paired_cardio_discrepancy(pairs);
-    double uncorrected=0.,corrected=0.;
+    const auto m=fit.bias.size();opt::Matrix measurement(m,opt::Vector(m));
+    constexpr double measurement_variance=4e-20; // supplied synthetic noise (m3)^2
+    double discrepancy_trace=0.;
+    for(std::size_t i=0;i<m;++i){
+        measurement[i][i]=measurement_variance;
+        for(double x:fit.factor[i])discrepancy_trace+=x*x;
+    }
+    opt::CorrelatedGaussian likelihood(measurement,fit.factor,fit.bias);
+    double uncorrected=0.,corrected=0.,nll=0.;
     for(double a:{95.,105.}){
         auto low=zero_d(1.37,.08,a,false).data,high=one_d(1.18,a).data;
         auto pred=fit.corrected(std::to_string(int(a)),low);
         uncorrected+=error(low,high);corrected+=error(pred,high);
+        nll+=likelihood.negative_log_likelihood(low.values,high.values);
         report(raw,"discrepancy_raw_"+std::to_string(int(a)),low,high);
         report(raw,"discrepancy_corrected_"+std::to_string(int(a)),pred,high);
     }
-    gate(uncorrected>0.&&corrected<uncorrected,"held-out paired model discrepancy improvement");
-    std::cout<<"CARDIO_DISCREPANCY levels=2 training=4 heldout=2 raw="<<uncorrected<<" corrected="<<corrected<<" PASS\n";
+    gate(uncorrected>0.&&corrected<uncorrected&&std::isfinite(nll)&&std::isfinite(discrepancy_trace)&&discrepancy_trace>0.,"held-out paired model discrepancy improvement");
+    std::cout<<"CARDIO_DISCREPANCY levels=2 training=4 heldout=2 raw="<<uncorrected<<" corrected="<<corrected<<" discrepancy_trace_m6="<<discrepancy_trace<<" measurement_variance_m6="<<measurement_variance<<" nll="<<nll<<" PASS\n";
 }
 }
 int main(int argc,char** argv)try{
