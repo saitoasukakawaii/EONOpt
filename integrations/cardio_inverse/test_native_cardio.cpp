@@ -203,7 +203,9 @@ void discrepancy(std::ostream& raw){
     // fit only paired model differences, not patient measurement noise.
     std::vector<opt::CardioFidelityPair> pairs;
     for(double a:{80.,90.,110.,120.}){
-        pairs.push_back({std::to_string(int(a)),{zero_d(1.37,.08,a,false).data,one_d(1.18,a).data}});
+        auto low=zero_d(1.37,.08,a,false).data,high=one_d(1.18,a).data;
+        report(raw,"discrepancy_train_"+std::to_string(int(a)),low,high);
+        pairs.push_back({std::to_string(int(a)),{std::move(low),std::move(high)}});
     }
     const auto fit=opt::fit_paired_cardio_discrepancy(pairs);
     const auto m=fit.bias.size();opt::Matrix measurement(m,opt::Vector(m));
