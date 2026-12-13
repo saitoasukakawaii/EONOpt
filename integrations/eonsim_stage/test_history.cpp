@@ -252,7 +252,11 @@ int main(int argc,char** argv){
             auto& d=c.fsi.domains;d.pressure_tags.push_back(4);
             auto& bc=d.fluid_constraints;
             bc.erase(std::remove_if(bc.begin(),bc.end(),[](const auto& v){return v.tag==4;}),bc.end());
-            RcrOutlet port{};port.tag=4;port.proximal_resistance=1.4;port.distal_resistance=3.2;port.compliance=.2;
+            // A stationary RCR face must have all ALE components fixed and
+            // no fluid-solid trace nodes. x-min (tag 1) satisfies this;
+            // y-max (tag 4) intersects the moving interface and is used
+            // only for the moving-plane alpha variant.
+            RcrOutlet port{};port.tag=name=="rcr-bdf2"?1:4;port.proximal_resistance=1.4;port.distal_resistance=3.2;port.compliance=.2;
             port.distal_pressure=.05;port.initial_capacitor_pressure=.08;
             if(name=="rcr")port.moving_plane_axis=1;
             d.rcr_outlets.push_back(port);
@@ -263,7 +267,7 @@ int main(int argc,char** argv){
         else{if(rank==0){auto global=read_fsi_domains(c.mesh,c.fsi.domains);prepare_partitions(global,size,work/"partition");}
             MPI_Barrier(comm);mesh=read_partition(work/"partition",rank,size);}
         if(name=="inverse")optimize(comm,mesh,c);
-        else verify(comm,mesh,c,name,work,name=="bdf2"||name=="alpha"||name=="rcr");
+        else verify(comm,mesh,c,name,work,name=="bdf2"||name=="alpha"||name=="rcr"||name=="rcr-bdf2");
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())status=1;return status;
 }
