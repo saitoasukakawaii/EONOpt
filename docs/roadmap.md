@@ -107,3 +107,5 @@ EOPT-01–55 baseline e6eca8b passed all 19 CI jobs (49113184109) and all 19 act
 - EOPT-59: actual new refined/moving-RCR, weighted nonmatching and 2,595-cell BDF2 FSI test fixtures, with local action/assembled reference checks, full nonlinear FD, memory-plan and Krylov statistics. Current CI pending; no claim of institutional HPC scaling.
 
 - EOPT-60: sparse physical-DOF synthetic observations (pressure and fluid/solid velocities), bounded deterministic noise, separate odd training/even held-out steps, actual two-rank TAO calibration using callback-local action/transpose and native restart gradients. Independent normalized-gradient FD before optimization. Current CI pending; no clinical validation.
+
+- EOPT-57 extension: reusable fixed lower-block PC of frozen P. Blocks ordered structure, fluid velocity/pressure/ports, ALE; exact transpose of the approximate inverse uses reverse block order and transposed couplings/diagonal factors. New actual first-stage forward/transpose manufactured KSP and PC dot-product tests on refined and nonmatching fixtures. Diagonal factors use MUMPS; no AMG/Schur performance claim.

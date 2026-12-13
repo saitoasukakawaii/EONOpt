@@ -1,4 +1,5 @@
 #include "action_fixture.hpp"
+#include <eonopt/petsc_lower_block_pc.hpp>
 using namespace action_fixture;
 namespace {
 std::array<Mat,6> operators(const FsiStageLinearizationView& v,bool reference){
@@ -22,6 +23,35 @@ double audit_actions(const FsiStageLinearizationView& v,const fs::path& root,boo
         ++index;
     }return maximum;
 }
+void audit_block_pc(const FsiStageLinearizationView& v){
+    // Structure first, combined fluid velocity/pressure (including port
+    // rows) next, mesh last. Only lower blocks retained. In particular the
+    // transpose reverses this order and uses each transposed lower block.
+    auto fluid=v.layout.fields.at("velocity");const auto& pressure=v.layout.fields.at("pressure");
+    fluid.insert(fluid.end(),pressure.begin(),pressure.end());std::sort(fluid.begin(),fluid.end());
+    std::vector<std::vector<PetscInt>> groups{v.layout.fields.at("structure"),fluid,v.layout.fields.at("mesh")};
+    for(auto& g:groups)std::sort(g.begin(),g.end());
+    eonopt::PetscLowerBlockPC block;EONSIM_PETSC(block.initialize(v.state_preconditioner,groups));
+    MPI_Comm comm=PetscObjectComm((PetscObject)v.stage);K k;
+    EONSIM_PETSC(KSPCreate(comm,k.put()));EONSIM_PETSC(KSPSetOperators(k.get(),v.state_action,v.state_preconditioner));
+    EONSIM_PETSC(KSPSetType(k.get(),KSPGMRES));EONSIM_PETSC(KSPSetPCSide(k.get(),PC_RIGHT));EONSIM_PETSC(KSPSetNormType(k.get(),KSP_NORM_UNPRECONDITIONED));
+    EONSIM_PETSC(KSPGMRESSetRestart(k.get(),80));EONSIM_PETSC(KSPSetTolerances(k.get(),1e-10,1e-12,PETSC_DEFAULT,500));
+    EONSIM_PETSC(KSPSetErrorIfNotConverged(k.get(),PETSC_TRUE));
+    PC pc=nullptr;EONSIM_PETSC(KSPGetPC(k.get(),&pc));EONSIM_PETSC(block.attach(pc));EONSIM_PETSC(KSPSetUp(k.get()));
+    auto x=duplicate(v.stage),y=duplicate(v.stage),a=duplicate(v.stage),b=duplicate(v.stage),rhs=duplicate(v.stage),solution=duplicate(v.stage);
+    direction(x.get(),.19);direction(y.get(),.27);
+    EONSIM_PETSC(PCApply(pc,x.get(),a.get()));EONSIM_PETSC(PCApplyTranspose(pc,y.get(),b.get()));
+    double e=std::abs(dot(y.get(),a.get())-dot(x.get(),b.get()))/std::max({1e-12,norm(y.get())*norm(a.get()),norm(x.get())*norm(b.get())});
+    gate(e<1e-12,"lower block PC transpose dot identity");
+    eonopt::PetscTransitionSolveAudit stats;
+    EONSIM_PETSC(MatMult(v.state_action,x.get(),rhs.get()));EONSIM_PETSC(eonopt::implicit_detail::solve(k.get(),rhs.get(),solution.get(),false,&stats));
+    double forward=relative(solution.get(),x.get());
+    EONSIM_PETSC(MatMultTranspose(v.state_action,y.get(),rhs.get()));EONSIM_PETSC(eonopt::implicit_detail::solve(k.get(),rhs.get(),solution.get(),true,&stats));
+    double transpose=relative(solution.get(),y.get());
+    gate(forward<2e-5&&transpose<2e-5,"block PC manufactured solution mismatch");
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_LOWER_BLOCK_PC transpose_dot=%.17g forward_error=%.17g transpose_error=%.17g max_true_residual=%.17g max_ksp_iterations=%d PASS\n",
+        e,forward,transpose,(double)stats.max_relative_residual,(int)stats.max_iterations));
+}
 void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,bool compare){
     auto cost=[](const FsiStageLinearizationView& v,Vec jq,Vec jh){
         double q=.02+.003*v.step,h=.002;
@@ -35,7 +65,7 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
         solve_fsi_history_linearized(comm,mesh,c,[&](const FsiStageLinearizationView& v){audit_actions(v,reference,true);reference_value+=cost(v,nullptr,nullptr);});
     }
     std::vector<double> dp{8.,-.13,.07};if(!c.fsi.domains.rcr_outlets.empty())dp.insert(dp.end(),{.15,-.2,.03});
-    double error=0;auto result=run(comm,mesh,c,root/"base",2,cost,dp,true,true,[&](const FsiStageLinearizationView& v){error=std::max(error,audit_actions(v,reference,false));});
+    double error=0;auto result=run(comm,mesh,c,root/"base",2,cost,dp,true,true,[&](const FsiStageLinearizationView& v){error=std::max(error,audit_actions(v,reference,false));if(compare&&v.step==1)audit_block_pc(v);});
     if(compare)gate(error<2e-10&&std::abs(result.value-reference_value)<1e-9*std::max(1.,std::abs(reference_value)),"local vs assembled history operator/trajectory");
     auto g=gather_parameters(result.gradient.get());double adj=std::inner_product(g.begin(),g.end(),dp.begin(),0.);
     gate(std::abs(adj-result.tangent)<1e-8*std::max(1.,std::abs(adj)),"action tangent/adjoint mismatch");
