@@ -44,11 +44,11 @@ network:
     yaml["network"][0]["E"]=100.*e;
     return std::make_unique<eon::cardio1d::CoupledNetwork>(yaml);
 }
-void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& root,const fs::path& parameter_file,double head){
+void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& root,const fs::path& parameter_file,double head,bool replay){
     // The parameter file is staged by eonopt_run. Never restore a candidate
     // created at another parameter value. Each forward call starts at t=0.
     const auto p=YAML::LoadFile(parameter_file.string());
-    require(p.IsMap()&&p.size()==3,"expected exactly three parameter factors");
+    require(p.IsMap()&&p.size()==(replay?15u:3u),"expected three factors and, only in replay mode, twelve pressures");
     const double r=p["R0D"].as<double>(),e1=p["E1D"].as<double>(),e3=p["E3D"].as<double>();
     for(double v:{r,e1,e3})require(std::isfinite(v)&&v>=.7&&v<=1.4,"out-of-range parameter factor");
     require(std::isfinite(head)&&head>=.2&&head<=.4,"unsupported synthetic initial head");
@@ -63,7 +63,9 @@ void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& ro
     }catch(...){ready=0;}
     MPI_Bcast(&ready,1,MPI_INT,0,comm);require(ready==1,"partition failed");
     auto mesh=std::make_shared<const eonsim::MeshPartition>(eonsim::read_partition(root/"partition",rank,size));
-    Vector responses;
+    Vector responses,junction_history;
+    Vector imposed;
+    if(replay)for(int k=0;k<12;++k){const double q=p["pressure_"+std::to_string(k)].as<double>();require(std::isfinite(q),"nonfinite replay pressure");imposed.push_back(q);}
     double max_ledger=0.,max_junction=0.,max_drift=0.,total_budget=0.;
     {
         std::vector<std::unique_ptr<Model>> m;
@@ -72,24 +74,41 @@ void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& ro
         require(vessel->ports().size()==2&&vessel->ports()[0].node==1&&vessel->ports()[1].node==2,"native 1D port order");
         m.push_back(std::make_unique<Cardio1DAdapter>(std::move(vessel)));
         m.push_back(std::make_unique<EonSimFsiAdapter>(comm,mesh,cfg,std::vector<int>{1,7},root/"trials"));
-        Coupler c(std::move(m),{{"A",{{0,0},{1,0}},head},{"interface",{{1,1},{2,0}},.15},{"V",{{2,1},{0,1}},.10}});
+        std::unique_ptr<Coupler> c;
+        if(!replay)c=std::make_unique<Coupler>(std::move(m),std::vector<Junction>{{"A",{{0,0},{1,0}},head},{"interface",{{1,1},{2,0}},.15},{"V",{{2,1},{0,1}},.10}});
+        auto model=[&](std::size_t i)->const Model&{return c?c->model(i):*m.at(i);};
         Options o;o.pressure_scale_pa=1.;o.flow_scale_m3_s=.01;o.abs_flow_tol=1e-10;o.rel_flow_tol=1e-8;
         o.fd_relative_step=1e-5;o.parallel_models=1;
-        auto one=[&]()->const Cardio1DAdapter&{return dynamic_cast<const Cardio1DAdapter&>(c.model(1));};
-        auto zero=[&]()->const Cardio0DAdapter&{return dynamic_cast<const Cardio0DAdapter&>(c.model(0));};
-        const double v1=one().network().volume();double v3=0.,last=0.;int k=0;
+        auto one=[&]()->const Cardio1DAdapter&{return dynamic_cast<const Cardio1DAdapter&>(model(1));};
+        auto zero=[&]()->const Cardio0DAdapter&{return dynamic_cast<const Cardio0DAdapter&>(model(0));};
+        const double v1=one().network().volume();double v3=0.,last=0.,time=0.;int k=0;
         for(double h:{.004,.003,.004,.003}){
             const double before0=zero().storage_change_m3(),before1=one().network().volume();
-            const auto s=c.step(h,o);
-            const auto& f=dynamic_cast<const EonSimFsiAdapter&>(c.model(2));
+            StepReport s{};
+            if(c)s=c->step(h,o);
+            else{
+                // Prescribe all interface pressure unknowns. Do not perform
+                // coupling Newton here: the nonzero signed junction balances
+                // are the reduced history residual R(q,p) for differentiation.
+                s.start_s=time;s.end_s=time+h;
+                s.pressure_pa=Vector(imposed.begin()+3*k,imposed.begin()+3*k+3);
+                const auto& q=s.pressure_pa;
+                s.inward_volume_m3={m[0]->advance(time,h,{q[0],q[2]}),
+                    m[1]->advance(time,h,{q[0],q[1]}),m[2]->advance(time,h,{q[1],q[2]})};
+                const auto& v=s.inward_volume_m3;
+                s.junction_volume_residual_m3={v[0][0]+v[1][0],v[1][1]+v[2][0],v[2][1]+v[0][1]};
+            }
+            require(s.start_s==time&&s.end_s==time+h,"accepted/replayed macro window clock");
+            time=s.end_s;
+            const auto& f=dynamic_cast<const EonSimFsiAdapter&>(model(2));
             const auto& x=f.exchanges();
             require(x.size()==2&&x[0].volume_before_m3==x[1].volume_before_m3&&x[0].volume_after_m3==x[1].volume_after_m3,"FSI inventory shape");
             if(k==0){v3=x[0].volume_before_m3;last=v3;}
-            require(last==x[0].volume_before_m3&&f.time_s()==c.time_s()&&one().network().time()==c.time_s(),"native time/history continuity");
+            require(last==x[0].volume_before_m3&&f.time_s()==time&&one().network().time()==time,"native time/history continuity");
             require(zero().other_external_inward_m3()==0.,"closed ring external mass");
             const std::array<double,3> before{before0,before1,last},after{zero().storage_change_m3(),one().network().volume(),x[0].volume_after_m3};
             for(double j:s.junction_volume_residual_m3){
-                require(std::abs(j)<1e-10,"junction mass");max_junction=std::max(max_junction,std::abs(j));total_budget+=std::abs(j);
+                require(std::isfinite(j)&&(replay||std::abs(j)<1e-10),"junction mass");max_junction=std::max(max_junction,std::abs(j));total_budget+=std::abs(j);junction_history.push_back(j);
             }
             for(std::size_t i=0;i<3;++i){
                 const auto& v=s.inward_volume_m3.at(i);require(v.size()==2,"two port domain");
@@ -111,7 +130,8 @@ void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& ro
             ++k;
         }
     }
-    require(responses.size()==36&&std::all_of(responses.begin(),responses.end(),[](double x){return std::isfinite(x);}),"invalid observation vector");
+    require(responses.size()==36&&junction_history.size()==12&&std::all_of(responses.begin(),responses.end(),[](double x){return std::isfinite(x);}),"invalid observation vector");
+    if(replay)responses.insert(responses.end(),junction_history.begin(),junction_history.end());
     // The native adapter retains many immutable trial checkpoints. Keep the
     // final observation and ledger receipt; discard only these private
     // evaluation-local scratch checkpoints after every rank is done.
@@ -124,19 +144,20 @@ void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& ro
            <<",\"max_inventory_drift_m3\":"<<max_drift<<",\"inventory_budget_m3\":"<<total_budget<<"}\n";
         out.close();require(bool(out),"response write failed");
         fs::remove_all(root/"trials");
-        std::cout<<std::setprecision(17)<<"NATIVE_MULTISCALE_FORWARD ranks="<<size<<" observations=36 max_mass="<<max_ledger
+        std::cout<<std::setprecision(17)<<(replay?"NATIVE_MULTISCALE_REPLAY ranks=":"NATIVE_MULTISCALE_FORWARD ranks=")<<size<<" observations="<<responses.size()<<" max_mass="<<max_ledger
                  <<" junction="<<max_junction<<" drift="<<max_drift<<" PASS\n";
     }
     MPI_Barrier(comm);
 }
 }
 int main(int argc,char** argv){
-    if(argc!=5){std::cerr<<"usage: eonopt_multiscale_forward CASE FRESH_WORK PARAMETERS.json HEAD_PA\n";return 2;}
+    if(argc!=5&&(argc!=6||std::string(argv[5])!="replay")){std::cerr<<"usage: eonopt_multiscale_forward CASE FRESH_WORK PARAMETERS.json HEAD_PA [replay]\n";return 2;}
+    const bool replay=argc==6;
     const fs::path file=fs::absolute(argv[1]),root=fs::absolute(argv[2]),parameters=fs::absolute(argv[3]);
     const double head=std::stod(argv[4]);
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 2;
     auto comm=PETSC_COMM_WORLD;int rank,size;MPI_Comm_rank(comm,&rank);MPI_Comm_size(comm,&size);
-    try{run(comm,rank,size,file,root,parameters,head);}
+    try{run(comm,rank,size,file,root,parameters,head,replay);}
     catch(const std::exception& e){std::cerr<<"rank "<<rank<<": "<<e.what()<<'\n';MPI_Abort(comm,1);return 1;}
     return PetscFinalize()?1:0;
 }
