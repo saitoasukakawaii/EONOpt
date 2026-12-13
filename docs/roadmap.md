@@ -44,12 +44,14 @@ Outstanding before production acceptance: actual installed third-party builds, D
 | 17 | Dakota actual 6.22 fork multidimensional study | Executable CI added; await result; not a substitute for sensitivity/optimizer qualification |
 | 18 | PETSc distributed MatShell tangent/transpose adjoint actions | 1/2 rank regression passed at 1116936 |
 | 19 | Deterministic segment checkpoint replay | Reference in-memory implementation, replay divergence rejection and independent FD; production disk/MPI FSI checkpoints pending |
-| 20 | Optional Sacado vector AD and SUNDIALS 6 CVODES forward sensitivity | Real dependency CI added; await result; no CVODES/IDAS adjoint claim |
-| 21 | Fixed-hyperparameter GP, latent variance, expected improvement | Analytic regression passed at e57f16a; fitting/acquisition optimizer not implemented |
-| 22 | Gaussian likelihood and bounded random-walk Metropolis | Gaussian posterior moments regression passed at e57f16a; multichain diagnostics and advanced samplers pending |
+| 20 | Optional Sacado vector AD and SUNDIALS 6 CVODES forward sensitivity | Both real dependency CI jobs passed at c1d2274 (run 49105814621); no CVODES/IDAS adjoint claim |
+| 21 | Fixed-hyperparameter GP, latent variance, expected improvement, sequential candidate evaluation | Initial analytic regression passed at e57f16a; new adaptive loop pending CI; hyperparameter fitting remains out of scope |
+| 22 | Gaussian likelihood, bounded random-walk Metropolis, classical split R-hat and approximate ESS | Gaussian posterior moments regression passed at e57f16a; new diagnostics pending CI; advanced samplers and rank-normalized diagnostics remain out of scope |
 | 23 | Asynchronous thread islands with shared bounded Pareto archive | Cross-platform regression at 0d5ef75; not a pagmo island implementation or MPI scheduler |
 | 24 | Weighted Fisher information and eigenspace/rank diagnostics | Full/rank-deficient tests passed at e57f16a; local diagnostic only |
 | 25 | Actual pinned EONSim elastic FSI synthetic single-material parameter inverse | New physical solver CI added; await numerical evidence; not patient data or production multivariate FSI |
 
 The pinned EOPT-01–15 baseline d5af052 passed all 12 CI jobs in run 49105043947.
 Do not relabel interface-only or mocked scheduler tests as production acceptance.
+
+Dakota first runtime attempt downloaded the official archive successfully but failed before invocation because libhdf5_hl.so.100 was missing (run 49105940045). The next attempt installs native RHEL8 HDF5/BLAS/LAPACK/MPI runtime libraries and records ldd output. Archive SHA-256 is pinned to the bytes observed from the official release download in that run; this is an observed checksum, not an independently signed publisher checksum.

@@ -138,14 +138,19 @@ jobs:
         run: |
           mkdir -p dakota-install dakota-evidence
           curl --fail --location --retry 3 --max-time 300 https://github.com/snl-dakota/dakota/releases/download/v6.22.0/dakota-6.22.0-public-rhel8.Linux.x86_64-cli.tar.gz -o dakota.tar.gz
+          printf "%s  %s\n" 50dc2e4b5d034a3554174f3124d2a53c46b6fbf018a78113110035250002854e dakota.tar.gz | sha256sum --check
           sha256sum dakota.tar.gz | tee dakota-evidence/archive.sha256
           tar xzf dakota.tar.gz -C dakota-install
           exe=$(find dakota-install -type f -path '*/bin/dakota' -print -quit)
           test -n "$exe"
-          docker run --rm -v "$PWD:/work" -w /work rockylinux:8 bash -ec '
-            dnf -y install python3.11 libgfortran libgomp libnsl
+          docker run --rm -v "$PWD:/work" -w /work rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732 bash -ec '
+            dnf -y install epel-release dnf-plugins-core
+            dnf config-manager --set-enabled powertools
+            dnf -y install python3.11 libgfortran libgomp libnsl hdf5 blas lapack gsl openmpi
             exe="$1"
-            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib"
+            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib:/usr/lib64/openmpi/lib"
+            ldd "$exe" | tee dakota-evidence/ldd.log
+            if grep -q "not found" dakota-evidence/ldd.log; then exit 1; fi
             python3.11 tools/dakota_smoke.py "$exe" --root dakota-evidence/run
           ' bash "$exe"
       - if: always()
@@ -154,6 +159,7 @@ jobs:
           name: dakota-runtime-evidence
           path: |
             dakota-evidence/archive.sha256
+            dakota-evidence/ldd.log
             dakota-evidence/run/dakota.log
             dakota-evidence/run/table.dat
             dakota-evidence/run/report.json
