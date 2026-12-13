@@ -1,5 +1,5 @@
 #include "action_fixture.hpp"
-#include <eonsim/owned_young.hpp>
+#include "owned_material_bridge.hpp"
 #include <limits>
 using namespace action_fixture;
 namespace {
@@ -48,7 +48,17 @@ void configure_action(bool matrix_free,bool partial){
     EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_partial_assembly",partial?"true":"false"));
 }
 void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root){
-    auto field=local_field(mesh,c);
+    const auto expected=local_field(mesh,c);
+    V controls;EONSIM_PETSC(VecCreateMPI(comm,PETSC_DECIDE,3,controls.put()));
+    fill(controls.get(),{102.,120.,138.});
+    std::vector<std::int64_t> ids;std::vector<eonopt::SpatialBasisRow> rows;
+    for(const auto& entry:expected){ids.push_back(entry.cell_id);rows.push_back({{static_cast<PetscInt>(entry.cell_id%3),1.}});}
+    eonopt::spatial_detail::MatWork basis;
+    EONSIM_PETSC(eonopt::create_spatial_basis(controls.get(),rows,&basis.v));
+    std::vector<OwnedYoungCell> field;
+    EONSIM_PETSC(eonopt::owned_young_from_controls(controls.get(),basis.v,ids,field));
+    gate(field.size()==expected.size(),"bridge field size");
+    for(std::size_t i=0;i<field.size();++i)gate(field[i].cell_id==expected[i].cell_id&&field[i].young==expected[i].young,"remote basis to local field");
     // The replicated group representation is used only as an independent
     // equivalent reference in this bounded fixture, not in the native path.
     Config grouped=c;grouped.fsi.young_groups={{102.,{}},{120.,{}},{138.,{}}};
@@ -91,7 +101,14 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
 void benchmark(MPI_Comm comm,const MeshPartition& mesh,Config c){
     // No replicated material group/field or derivative columns. Mesh
     // partition construction itself is outside the timed region.
-    const double t0=MPI_Wtime();auto field=local_field(mesh,c);
+    const double t0=MPI_Wtime();const auto local_entries=local_field(mesh,c);
+    std::vector<std::int64_t> ids;ids.reserve(local_entries.size());
+    for(const auto& e:local_entries)ids.push_back(e.cell_id);
+    V controls;EONSIM_PETSC(VecCreateMPI(comm,static_cast<PetscInt>(ids.size()),PETSC_DECIDE,controls.put()));
+    PetscScalar* data;EONSIM_PETSC(VecGetArray(controls.get(),&data));
+    for(std::size_t i=0;i<ids.size();++i)data[i]=100.+.001*double(ids[i]%50000);
+    EONSIM_PETSC(VecRestoreArray(controls.get(),&data));
+    std::vector<OwnedYoungCell> field;EONSIM_PETSC(eonopt::owned_young_from_controls(controls.get(),nullptr,ids,field));
     const double local_setup=MPI_Wtime()-t0;
     unsigned long long local=field.size(),sum,max;
     MPI_Allreduce(&local,&sum,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,comm);
