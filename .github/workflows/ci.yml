@@ -147,9 +147,9 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732 bash -ec '
             dnf -y install epel-release dnf-plugins-core
             dnf config-manager --set-enabled powertools
-            dnf -y install python3.11 libgfortran libgomp libnsl hdf5 blas lapack gsl openmpi
+            dnf -y --setopt=install_weak_deps=False install python3.11 libgfortran libgomp libnsl hdf5 blas lapack gsl libnl3
             exe="$1"
-            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib:/usr/lib64/openmpi/lib"
+            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib"
             ldd "$exe" | tee dakota-evidence/ldd.log
             if grep -q "not found" dakota-evidence/ldd.log; then exit 1; fi
             python3.11 tools/dakota_smoke.py "$exe" --root dakota-evidence/run

@@ -74,3 +74,7 @@ At ba1a83a, all three platform core jobs passed 19/19 tests including sequential
 - EOPT-35: collective fixed-layout PETSc multi-history tangent and adjoint with MatShell-compatible lag/parameter actions, ring of depth+1 state vectors.
 - EOPT-36: bounded-memory recursive offline checkpoint planning/replay. Restricted recursive cost optimization, not exact Revolve; real FSI history/checkpoint adapters still needed.
 - EOPT-37: new transient distributed BDF2 heat/source inverse with 256 controls and 12 steps, true KSP/TAO solves, matrix-free parameter/history operators, tangent/adjoint/FD checks and independent discrete eigenmode optimum. Pending CI; not a full-space or production-scale FSI benchmark.
+
+- EOPT-38: paired two-level autoregressive GP plus discrepancy, finite-candidate high-fidelity expected-improvement selection under explicit evaluation cost budget.
+- EOPT-39: unit-cube reflective Hamiltonian Monte Carlo, diagonal mass, warmup-only step adaptation and analytic-gradient callback; correlated Gaussian and reflecting uniform target regression. No NUTS or automatic mass matrix fit.
+- Dakota runtime CI: remove the system OpenMPI RPM (and weak dependencies) because official CLI already bundles MPI; first new run failed on Rocky Linux libgfortran/quadmath version skew while installing openmpi-devel. Preserve pinned archive and ldd gate.
