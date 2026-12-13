@@ -18,8 +18,9 @@ def report(log):
         tail = line.split(MARK, 1)[1].strip()
         if not tail.endswith(" PASS"):
             raise ValueError("incomplete benchmark receipt")
-        fields = dict(item.split("=", 1) for item in tail[:-5].split())
-        if set(fields) != set(INTEGER_KEYS + FLOAT_KEYS):
+        pairs = [item.split("=", 1) for item in tail[:-5].split()]
+        fields = dict(pairs)
+        if len(fields) != len(pairs) or set(fields) != set(INTEGER_KEYS + FLOAT_KEYS):
             raise ValueError("unexpected benchmark schema")
         row = {k: int(fields[k]) for k in INTEGER_KEYS}
         row.update({k: float(fields[k]) for k in FLOAT_KEYS})
