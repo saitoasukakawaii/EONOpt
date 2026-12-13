@@ -1,6 +1,7 @@
 #include "eonsim/fsi.hpp"
 #include "eonsim/fsi_domains.hpp"
 #include "eonopt/petsc_implicit_history.hpp"
+#include "eonopt/hpc_backends.hpp"
 #include <filesystem>
 #include <iostream>
 #include <fstream>
@@ -165,6 +166,72 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const std::string& 
     if(checkpoint){auto g=replay(comm,mesh,c,base,2);double e=relative(g.get(),grad.get());
         EONSIM_PETSC(PetscPrintf(comm,"FSI_REPLAY_GRADIENT %s relative=%.17g\n",name.c_str(),e));gate(e<1e-8,"native replay adjoint mismatch");}
 }
+// Synthetic field calibration, using actual nonlinear solves and the exact
+// reverse history gradient in TAO. No FD is used for optimizer gradients.
+struct Inverse {
+    MPI_Comm comm;
+    const MeshPartition& mesh;
+    Config config;
+    std::vector<V> target;
+    V weight;
+    std::array<double,2> lower{80.,.65},upper{160.,1.25};
+    int evaluations=0;
+    std::array<double,2> physical_at(const std::vector<double>& z)const{
+        gate(z.size()==2,"inverse dimension");return {lower[0]+(upper[0]-lower[0])*z[0],lower[1]+(upper[1]-lower[1])*z[1]};
+    }
+    void observations(){
+        solve_fsi_history_linearized(comm,mesh,config,[&](const FsiStageLinearizationView& v){
+            target.push_back(duplicate(v.history->after,true));});
+        gate(target.size()==4,"inverse target steps");weight=duplicate(target.front().get());
+        PetscInt lo,hi;PetscScalar* w;EONSIM_PETSC(VecGetOwnershipRange(weight.get(),&lo,&hi));EONSIM_PETSC(VecGetArray(weight.get(),&w));
+        for(PetscInt i=lo;i<hi;++i){
+            int c=i%38;double scale=0;
+            if(c<3||(c>=7&&c<10))scale=.02;
+            else if(c==3)scale=1.;
+            else if(c>=4&&c<13)scale=.001;
+            w[i-lo]=scale>0?1./(4*mesh.global_nodes*scale*scale):0.;
+        }
+        EONSIM_PETSC(VecRestoreArray(weight.get(),&w));
+    }
+    double evaluate(const std::vector<double>& z,Vec gradient){
+        auto p=physical_at(z);auto c=config;c.fsi.young=p[0];c.fsi.pressure=p[1];Trace tape;
+        solve_fsi_history_linearized(comm,mesh,c,[&](const FsiStageLinearizationView& v){
+            auto s=std::make_unique<Step>(v);auto residual=duplicate(v.history->after);
+            EONSIM_PETSC(VecWAXPY(residual.get(),-1.,target.at(v.step-1).get(),v.history->after));
+            EONSIM_PETSC(VecPointwiseMult(s->end_cost.get(),residual.get(),weight.get()));
+            tape.value+=.5*dot(residual.get(),s->end_cost.get());tape.steps.push_back(std::move(s));
+        });
+        gate(tape.steps.size()==target.size(),"inverse step schedule changed");
+        if(gradient){
+            auto g=reverse(tape);auto raw=gather(g.get());
+            fill(gradient,{raw[0]*(upper[0]-lower[0]),raw[2]*(upper[1]-lower[1])});
+        }
+        ++evaluations;return tape.value;
+    }
+    static PetscErrorCode callback(Tao,Vec x,PetscReal* f,Vec g,void* ctx){
+        PetscFunctionBeginUser;auto& q=*static_cast<Inverse*>(ctx);
+        try{*f=q.evaluate(gather(x),g);}catch(const std::exception& e){SETERRQ(q.comm,PETSC_ERR_LIB,"%s",e.what());}
+        catch(...){SETERRQ(q.comm,PETSC_ERR_LIB,"FSI inverse failed");}
+        PetscFunctionReturn(0);
+    }
+};
+void optimize(MPI_Comm comm,const MeshPartition& mesh,Config c){
+    Inverse q{comm,mesh,c};q.observations();
+    V x,lo,hi,g;EONSIM_PETSC(VecCreateMPI(comm,PETSC_DECIDE,2,x.put()));
+    lo=duplicate(x.get());hi=duplicate(x.get());g=duplicate(x.get());EONSIM_PETSC(VecSet(hi.get(),1.));
+    std::vector<double> start{(95.-80.)/80.,(1.13-.65)/.60};fill(x.get(),start);
+    double initial=q.evaluate(start,g.get());auto zgrad=gather(g.get());
+    // Before optimization, independently verify the normalized-coordinate gradient.
+    for(int i=0;i<2;++i){auto a=start,b=start;a[i]+=1e-5;b[i]-=1e-5;
+        double fd=(q.evaluate(a,nullptr)-q.evaluate(b,nullptr))/2e-5;
+        gate(std::abs(fd-zgrad[i])<3e-6*std::max(1.,std::abs(fd)),"inverse normalized gradient FD");}
+    auto result=eonopt::optimize_tao(x.get(),lo.get(),hi.get(),Inverse::callback,&q,100,60);
+    auto recovered=q.physical_at(gather(x.get()));
+    double e=std::abs(recovered[0]-c.fsi.young)/c.fsi.young,p=std::abs(recovered[1]-c.fsi.pressure)/c.fsi.pressure;
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_ADJOINT_INVERSE true_E=%.17g E=%.17g true_P=%.17g P=%.17g E_error=%.17g P_error=%.17g J_initial=%.17g J_final=%.17g reason=%d iterations=%d total_evaluations=%d\n",
+        c.fsi.young,recovered[0],c.fsi.pressure,recovered[1],e,p,initial,(double)result.objective,(int)result.reason,(int)result.iterations,q.evaluations));
+    gate(result.reason>0&&e<.005&&p<.005&&result.objective<initial*1e-5,"actual adjoint multi-parameter inverse failed");
+}
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;
@@ -176,15 +243,27 @@ int main(int argc,char** argv){
         c.fsi.output_interval=0;c.output=work/"unused.vtu";c.time_control.max_retries=0;
         c.solver.relative_tolerance=1e-11;c.solver.absolute_tolerance=1e-12;
         if(name=="bdf2"){c.time_integration.scheme=TimeScheme::bdf2;c.time_control.step_sizes={.015,.018,.016,.019};}
-        else if(name=="alpha"||name=="rcr"){c.time_integration.scheme=TimeScheme::generalized_alpha;c.time_integration.rho_infinity=.5;
+        else if(name=="alpha"||name=="rcr"||name=="svfsi"){c.time_integration.scheme=TimeScheme::generalized_alpha;c.time_integration.rho_infinity=.5;
             c.time_control.step_sizes={.015,.018,.016,.019};c.fsi.mesh_elasticity_poisson=.3;c.fsi.regular_tet_stabilization=true;c.fsi.stabilization_tau.reset();}
         else c.time_integration.scheme=TimeScheme::backward_euler;
+        if(name=="svfsi"){c.fsi.svfsi_time_integration=true;c.fsi.solid_law=SolidLaw::nhk_m94;}
+        if(name=="rcr"||name=="rcr-bdf2"){
+            if(name=="rcr-bdf2"){c.time_integration.scheme=TimeScheme::bdf2;c.time_control.step_sizes={.015,.018,.016,.019};}
+            auto& d=c.fsi.domains;d.pressure_tags.push_back(4);
+            auto& bc=d.fluid_constraints;
+            bc.erase(std::remove_if(bc.begin(),bc.end(),[](const auto& v){return v.tag==4;}),bc.end());
+            RcrOutlet port{};port.tag=4;port.proximal_resistance=1.4;port.distal_resistance=3.2;port.compliance=.2;
+            port.distal_pressure=.05;port.initial_capacitor_pressure=.08;
+            if(name=="rcr")port.moving_plane_axis=1;
+            d.rcr_outlets.push_back(port);
+        }
         if(rank==0)fs::create_directories(work);MPI_Barrier(comm);
         MeshPartition mesh;
         if(size==1)mesh=read_fsi_domains(c.mesh,c.fsi.domains);
         else{if(rank==0){auto global=read_fsi_domains(c.mesh,c.fsi.domains);prepare_partitions(global,size,work/"partition");}
             MPI_Barrier(comm);mesh=read_partition(work/"partition",rank,size);}
-        verify(comm,mesh,c,name,work,name=="bdf2"||name=="alpha");
+        if(name=="inverse")optimize(comm,mesh,c);
+        else verify(comm,mesh,c,name,work,name=="bdf2"||name=="alpha"||name=="rcr");
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())status=1;return status;
 }
