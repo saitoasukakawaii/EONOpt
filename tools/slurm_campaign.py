@@ -12,6 +12,7 @@ import sys
 import time
 import uuid
 from eonopt_run import canonical, digest, file_digest, read_json, write_json, run, numeric, request
+from slurm_allocation import allocation_receipt
 
 
 def material_identity(spec):
@@ -19,7 +20,7 @@ def material_identity(spec):
     # executables, not just the paths recorded in the specification.
     files = [Path(p).resolve(strict=True) for p in spec.get("inputs", {}).values()]
     files += [Path(p).resolve(strict=True) for p in spec.get("identity_files", [])]
-    files += [Path(__file__).resolve(), Path(__file__).with_name("eonopt_run.py").resolve()]
+    files += [Path(__file__).resolve(), Path(__file__).with_name("eonopt_run.py").resolve(), Path(__file__).with_name("slurm_allocation.py").resolve()]
     return {str(p): file_digest(p) for p in files}
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE", "REVOKED"}
@@ -239,6 +240,9 @@ def worker(root, index):
                 raise RuntimeError("worker runtime identity changed; create a new campaign")
             return row
         try:
+            allocation = allocation_receipt(m.get("resources"), m["ranks"], spec.get("threads",1), index, os.environ)
+            if allocation is not None:
+                row["allocation"] = allocation
             receipt = run(spec, points[index], root / "runs")
         except Exception as e:
             write_json(root / "rows" / f"{index}.json", {**row, "status": "failed", "error": str(e)})
