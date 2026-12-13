@@ -166,3 +166,58 @@ jobs:
             dakota-evidence/run/report.json
             dakota-evidence/run/runs/**/receipt.json
           if-no-files-found: warn
+
+  slurm-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable single-node Slurm with accounting
+        run: bash tools/ci_slurm_setup.sh
+      - name: Actual scheduler failure/retry
+        run: python3 tools/slurm_smoke.py --root slurm-evidence
+      - if: always()
+        name: Collect scheduler diagnostics (no configuration secrets)
+        run: |
+          mkdir -p slurm-evidence
+          for x in ctld.log slurmd.log dbd.log; do
+            sudo test ! -f "/var/log/slurm/$x" || sudo cp "/var/log/slurm/$x" "slurm-evidence/$x"
+          done
+          sudo chown -R "$(id -u):$(id -g)" slurm-evidence
+          sinfo -N -l > slurm-evidence/sinfo.txt 2>&1 || true
+          sacct -X -o JobID,State,ExitCode > slurm-evidence/sacct.txt 2>&1 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slurm-runtime-evidence
+          path: |
+            slurm-evidence/report.json
+            slurm-evidence/campaign/manifest.json
+            slurm-evidence/campaign/rows/*.json
+            slurm-evidence/campaign/runs/**/receipt.json
+            slurm-evidence/*.log
+            slurm-evidence/*.txt
+          if-no-files-found: warn
+      - if: always()
+        run: |
+          sudo systemctl stop slurmd slurmctld slurmdbd || true
+          docker rm -f eonopt-ci-db || true
+  combined-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libnlopt-dev libceres-dev libopenturns-dev coinor-libipopt-dev libblas-dev liblapack-dev libpagmo-dev libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libsundials-dev libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DEONOPT_WITH_NLOPT=ON -DEONOPT_WITH_CERES=ON -DEONOPT_WITH_OPENTURNS=ON \
+            -DEONOPT_WITH_IPOPT=ON -DEONOPT_WITH_PAGMO=ON -DEONOPT_WITH_PETSC=ON \
+            -DEONOPT_WITH_SACADO=ON -DEONOPT_WITH_SUNDIALS=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$PWD/install"
+          cmake -S tests/consumer -B consumer-build -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build consumer-build --parallel 2
+          ctest --test-dir consumer-build --output-on-failure

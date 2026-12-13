@@ -62,3 +62,7 @@ At ba1a83a, all three platform core jobs passed 19/19 tests including sequential
 
 - EOPT-26: bounded small-dimensional black-box damped least-squares with explicit budgets and normalized coordinates; regression tests.
 - EOPT-27: actual pinned EONSim-new two-parameter elastic FSI inversion of Young modulus and pressure. New six-step trajectory; small deterministic synthetic perturbations, three held-out steps, local weighted Fisher rank. Pending actual CI. Prior one-parameter inverse accepted at 5a3f69d / run 49106298325, not rerun merely to confirm unchanged historical evidence.
+
+- EOPT-28: PETSc distributed fixed-layout binary disk checkpoint and segment adjoint replay, integrity/identity checks and one-/two-rank verification. Real FSI internal history/checkpoint integration remains open.
+- EOPT-29: isolated actual Slurm single-node CI with SlurmDBD/MariaDB, real failed array row retry and verified-row reuse. Requires hosted-runner verification; this does not qualify an institutional production cluster.
+- EOPT-30: combined build of eight optional numerical backends plus installed-package consumer build and test. Requires current CI evidence.
