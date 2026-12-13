@@ -16,8 +16,8 @@ This is an implementation and evidence ledger, not a claim that all features are
 | EOPT-10 | C++ CLI, Python batch, MPI launcher, Slurm arrays | Local design and batch regression; MPI/Slurm actual run pending |
 | EOPT-11 | UQ statistics, quadratic surrogate, Dakota value-only driver | Local numerical and parser checks; actual Dakota pending |
 | EOPT-12 | Pareto filtering, Ipopt, pagmo NSGA-II | Local Pareto test; actual dependencies pending CI |
-| EOPT-13 | Distributed PETSc TAO reduced-space interface | Source + 1/2-rank test; PETSc CI required; real PDE gradients not yet tested |
-| EOPT-14 | Forward dual AD, tangent/adjoint providers, Taylor test | Local analytic AD and nonsymmetric tangent/adjoint checks |
+| EOPT-13 | Distributed PETSc TAO reduced-space interface; Poisson source-control regression | Quadratic 1/2-rank test passed in earlier CI; new discrete PDE benchmark requires CI |
+| EOPT-14 | Forward dual AD, steady and discrete transient tangent/adjoint providers, Taylor test | Nonsymmetric backward-Euler initial/running/terminal cost regression passed on Ubuntu at 11707e8; FSI adjoint remains open |
 | EOPT-15 | Cardio0D/Mesh/EONSim CLI bridges | Parser contracts tested; pinned real executable smoke CI required |
 
 Previous native core was locally tested with GCC Release/UBSan and Clang ASan/UBSan (9 tests). Current additional native methods, runner, AD, CLI and adapters must pass current CTest/CI. Do not reuse evidence after relevant source changes.
@@ -28,3 +28,10 @@ Pinned integration baselines:
 - EONSim-new: 9b871e446e9a9c592b371c6e89871a089b44dcd4
 
 Outstanding before production acceptance: actual installed third-party builds, Dakota runtime, Slurm job and crash recovery, distributed PDE sensitivity verification, real solver smoke results, license choice. Never merge solely because sources exist.
+
+## CI recovery 2026-12-13
+
+- Previous run 49097832836 compiled the pinned EONSim-new executable but failed to run the smoke test. The solver's stderr had not been archived.
+- Commit d3be895 uses the pinned MPI launcher and an explicit allowlist for runtime variables; run 49104758012 passed the EONSim integration job (151050709971), as well as both other integrations, Ubuntu/Windows core and six optional backend jobs. See https://github.com/saitoasukakawaii/EONOpt/actions/runs/49104758012 .
+- The macos-14 image was retired on 2026-11-02: https://blog.github.com/changelog/2026-10-01-github-actions-macos-14-runner-image-retirement/ . Migrate to macos-15 rather than mark a cancelled job as passing.
+- New commits require their own current CI evidence. Do not use the previous successful job to claim the new Poisson control or macOS tests passed.
