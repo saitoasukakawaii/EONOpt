@@ -93,8 +93,8 @@ void run(MPI_Comm comm,int rank,int size,const fs::path& file,const fs::path& ro
                 s.start_s=time;s.end_s=time+h;
                 s.pressure_pa=Vector(imposed.begin()+3*k,imposed.begin()+3*k+3);
                 const auto& q=s.pressure_pa;
-                s.inward_volume_m3={m[0]->advance(time,h,{q[0],q[2]}),
-                    m[1]->advance(time,h,{q[0],q[1]}),m[2]->advance(time,h,{q[1],q[2]})};
+                auto held=[&](std::size_t i,Vector p){return m[i]->advance_waveform(time,h,{p,p,Waveform::held});};
+                s.inward_volume_m3={held(0,{q[0],q[2]}),held(1,{q[0],q[1]}),held(2,{q[1],q[2]})};
                 const auto& v=s.inward_volume_m3;
                 s.junction_volume_residual_m3={v[0][0]+v[1][0],v[1][1]+v[2][0],v[2][1]+v[0][1]};
             }
