@@ -1,5 +1,6 @@
 #include "action_fixture.hpp"
 #include <eonopt/hpc_backends.hpp>
+#include <limits>
 using namespace action_fixture;
 namespace {
 constexpr double lo=75.,span=100.;
@@ -98,6 +99,13 @@ void audit(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root
     std::vector<double> direction{4.,.12,.07,-5.,8.};
     auto result=run(comm,mesh,c,root/"gradient",2,cost,direction,true,true,[&](const FsiStageLinearizationView& v){compare_columns(v,ref,false);},true);
     gate(std::abs(result.value-value)<1e-9*std::max(1.,std::abs(value)),"heterogeneous assembled/action primal difference");
+    // Native partial assembly uses its own cached solid action kernel.
+    // Reuse the new heterogeneous case (not an old homogeneous benchmark).
+    EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_partial_assembly","true"));
+    double cached=0;
+    solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){compare_columns(v,ref,false);cached+=cost(v,nullptr,nullptr);});
+    EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_partial_assembly","false"));
+    gate(std::abs(cached-value)<1e-9*std::max(1.,std::abs(value)),"heterogeneous cached primal difference");
     auto g=gather_parameters(result.gradient.get());double max_fd=0;
     auto p=physical(c);
     for(int j=0;j<5;++j){
@@ -110,7 +118,7 @@ void audit(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root
     gate(max_fd<5e-5&&std::abs(std::inner_product(g.begin(),g.end(),direction.begin(),0.)-result.tangent)<1e-8,"heterogeneous total gradient");
     auto invalid=c;invalid.fsi.young_groups[0].value+=1.;invalid.restart=generation(root/"gradient"/"native",2);invalid.stop_after=3;
     bool rejected=false;try{solve_fsi_history_recomputed_actions(comm,mesh,invalid,[](const FsiStageLinearizationView&){throw std::logic_error("unexpected callback");});}
-    catch(const std::runtime_error& e){rejected=std::string(e.what()).find("signature")!=std::string::npos;}
+    catch(const std::runtime_error& e){rejected=std::string(e.what()).find("Checkpoint mesh/partition/physics mismatch")!=std::string::npos;}
     // Native restart must reject a material change before consuming a stage.
     gate(rejected,"material-sensitive restart signature not rejected");
     EONSIM_PETSC(PetscPrintf(comm,"FSI_YOUNG_GROUP_AUDIT cells=%lld group0=%d group1=%d gradient_relative=%.17g replay_error=%.17g PASS\n",
@@ -128,6 +136,72 @@ void optimize(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& r
         E0,E1,err0,err1,initial,(double)result.objective,(int)result.iterations,f.evaluations,(int)result.reason));
     gate(result.reason>0&&std::max(err0,err1)<.01&&result.objective<initial*1e-4,"heterogeneous material group inverse failed");
 }
+// At the exact synthetic observation, the residual is zero, so the full
+// least-squares Hessian equals Gauss-Newton. Use tangent observation seeds
+// and a separate callback-local reverse run, with no dense Hessian or tape.
+struct GaussNewton{
+    MPI_Comm comm;const MeshPartition& mesh;Config c;fs::path root;
+    double weight=.03,endpoint=.002,prior=1e-6;
+    void targets(){
+        auto path=root/"targets";fresh_directory(comm,path);
+        solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
+            save(v.stage,path/("q-"+std::to_string(v.step)+".vec"));
+            save(v.history->after,path/("h-"+std::to_string(v.step)+".vec"));
+        });
+    }
+    std::vector<double> apply(const std::vector<double>& direction,const fs::path& path){
+        fresh_directory(comm,path);auto seed=path/"seeds";fresh_directory(comm,seed);
+        V old,p;double quadratic=0;
+        solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
+            shell_gate(v);const auto& h=*v.history;
+            if(!old.get()){old=duplicate(h.before);EONSIM_PETSC(MatCreateVecs(h.residual_parameters,p.put(),nullptr));fill(p.get(),direction);}
+            auto dq=duplicate(v.stage),next=duplicate(h.after);auto k=solver(v);eonopt::PetscTransitionSolveAudit audit;
+            EONSIM_PETSC(eonopt::implicit_transition_tangent(ops(v,k.get()),old.get(),p.get(),dq.get(),next.get(),&audit));
+            quadratic+=weight*dot(dq.get(),dq.get())+endpoint*dot(next.get(),next.get());
+            EONSIM_PETSC(VecScale(dq.get(),weight));save(dq.get(),seed/("q-"+std::to_string(v.step)+".vec"));
+            auto jh=duplicate(next.get(),true);EONSIM_PETSC(VecScale(jh.get(),endpoint));save(jh.get(),seed/("h-"+std::to_string(v.step)+".vec"));
+            old=std::move(next);
+        });
+        auto seeded=[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){
+            auto a=read(v.stage,seed/("q-"+std::to_string(v.step)+".vec")),b=read(v.history->after,seed/("h-"+std::to_string(v.step)+".vec"));
+            if(jq)EONSIM_PETSC(VecCopy(a.get(),jq));if(jh)EONSIM_PETSC(VecCopy(b.get(),jh));
+            return dot(a.get(),v.stage)+dot(b.get(),v.history->after);
+        };
+        auto out=run(comm,mesh,c,path/"reverse",2,seeded,direction,true,false,{},true);
+        auto g=gather_parameters(out.gradient.get());
+        for(std::size_t i=0;i<g.size();++i){g[i]+=prior*direction[i];quadratic+=prior*direction[i]*direction[i];}
+        const double q=std::inner_product(g.begin(),g.end(),direction.begin(),0.);
+        gate(q>0&&std::abs(q-quadratic)<1e-9*std::max(1.,quadratic),"FSI Gauss-Newton quadratic identity");
+        return g;
+    }
+    std::vector<double> gradient(const std::vector<double>& p,const fs::path& path){
+        auto cost=[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){
+            auto a=read(v.stage,root/"targets"/("q-"+std::to_string(v.step)+".vec")),b=read(v.history->after,root/"targets"/("h-"+std::to_string(v.step)+".vec"));
+            EONSIM_PETSC(VecAYPX(a.get(),-1.,v.stage));EONSIM_PETSC(VecAYPX(b.get(),-1.,v.history->after));
+            double value=.5*weight*dot(a.get(),a.get())+.5*endpoint*dot(b.get(),b.get());
+            if(jq){EONSIM_PETSC(VecCopy(a.get(),jq));EONSIM_PETSC(VecScale(jq,weight));}
+            if(jh){EONSIM_PETSC(VecCopy(b.get(),jh));EONSIM_PETSC(VecScale(jh,endpoint));}return value;
+        };
+        auto out=run(comm,mesh,set(c,p),path,2,cost,{0,0,0,0,0},true,false,{},true);
+        auto g=gather_parameters(out.gradient.get()),base=physical(c);for(std::size_t i=0;i<g.size();++i)g[i]+=prior*(p[i]-base[i]);return g;
+    }
+};
+void hessian(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root){
+    GaussNewton gn{comm,mesh,c,root};gn.targets();
+    std::vector<double> v{3.,.04,.08,-6.,8.},w{-4.,-.06,.05,7.,3.};
+    auto hv=gn.apply(v,root/"Hv"),hw=gn.apply(w,root/"Hw");
+    const double l=std::inner_product(w.begin(),w.end(),hv.begin(),0.),r=std::inner_product(v.begin(),v.end(),hw.begin(),0.);
+    double sym=std::abs(l-r)/std::max({1e-10,std::abs(l),std::abs(r)});gate(sym<1e-8,"FSI Gauss-Newton symmetry");
+    auto p=physical(c),plus=p,minus=p;const double eps=1e-4;
+    for(std::size_t i=0;i<p.size();++i){plus[i]+=eps*v[i];minus[i]-=eps*v[i];}
+    auto gp=gn.gradient(plus,root/"gradient-plus"),gm=gn.gradient(minus,root/"gradient-minus");
+    double error=0,scale=0;
+    for(std::size_t i=0;i<p.size();++i){double fd=(gp[i]-gm[i])/(2*eps);error+=std::pow(hv[i]-fd,2);scale+=fd*fd;}
+    error=std::sqrt(error/std::max(1e-30,scale));
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_FIELD_GAUSS_NEWTON dimension=%d symmetry=%.17g gradient_fd_relative=%.17g positive_curvature=%.17g PASS\n",
+        (int)p.size(),sym,error,std::inner_product(hv.begin(),hv.end(),v.begin(),0.)));
+    gate(error<5e-5,"FSI field Gauss-Newton vs full nonlinear gradient FD at zero residual");
+}
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;
@@ -140,8 +214,11 @@ int main(int argc,char** argv){
         // group metadata, identical for all ranks. Production field input needs
         // a partition-native distributed material mapping.
         auto global=read_fsi_domains(c.mesh,c.fsi.domains);basis(c,global);auto mesh=partition(comm,c,root);
-        audit(comm,mesh,c,root);
-        if(!alpha)optimize(comm,mesh,c,root);
+        if(std::string(argv[3])=="hessian"){
+            c.fsi.young_groups[0].value=112.6;c.fsi.young_groups[1].value=153.4;
+            EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
+            hessian(comm,mesh,c,root);
+        }else{audit(comm,mesh,c,root);if(!alpha)optimize(comm,mesh,c,root);}
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())status=1;return status;
 }
