@@ -98,3 +98,10 @@ EONSim-new PR #145 adds analytic actual FSI local history derivatives (old veloc
 - EOPT-55: actual four-step elastic FSI synthetic full-field E/pressure calibration with normalized-coordinate TAO and exact reverse history gradients, independent pre-optimization finite-difference gradient gate. No finite differences in optimization. Current CI pending; production real measurements and scalable checkpoint/PC support not implied.
 
 EOPT-51 fixture correction: run 49112623253 passed 17/19 cross-repository tests, including moving-plane RCR, M94 svFSI, nonmatching BE, and TAO inverse. Stationary RCR BDF2 was rejected before solve because its y-max face intersects the moving fluid-solid interface. Use fixed x-min (tag 1) for stationary RCR and keep y-max as applied pressure; retain all original gradient tolerances and add native BDF2 circuit checkpoint replay. Current rerun required.
+
+## EOPT-56–60 continuation
+EOPT-01–55 baseline e6eca8b passed all 19 CI jobs (49113184109) and all 19 actual global FSI CTest cases, including stationary RCR BDF2 and native circuit checkpoint replay. New upstream pin 277c7d8 on PR #145.
+- EOPT-56: opt-in local compressed history contribution shells with sparse distributed gathers and reverse ADD_VALUES scatter. Five rectangular blocks no longer assemble global AIJ in action mode. This is partial assembly; retained local coefficients are not zero-storage AD.
+- EOPT-57: exact state shell and frozen-geometry native physical block P, forward/transpose GMRES and independently checked true residuals. Current reference PC is MUMPS on the reduced block matrix, not a scalable AMG/Schur transpose qualification.
+- EOPT-58: O(1) fixed-stride native replay schedule and bounded callback-only reverse execution, no retained derivative tape. Full state/history snapshots on disk are verification-only; recomputation accounting and native restart consistency checked.
+- EOPT-59: actual new refined/moving-RCR, weighted nonmatching and 2,595-cell BDF2 FSI test fixtures, with local action/assembled reference checks, full nonlinear FD, memory-plan and Krylov statistics. Current CI pending; no claim of institutional HPC scaling.
