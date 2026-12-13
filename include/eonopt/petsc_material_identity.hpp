@@ -9,6 +9,8 @@
 #include <fstream>
 #include <iomanip>
 #include <locale>
+#include <stdexcept>
+#include <string>
 
 namespace eonopt {
 struct StableMaterialValue {std::int64_t id;double value;};
