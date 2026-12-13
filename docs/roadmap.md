@@ -49,9 +49,11 @@ Outstanding before production acceptance: actual installed third-party builds, D
 | 22 | Gaussian likelihood, bounded random-walk Metropolis, classical split R-hat and approximate ESS | Gaussian posterior moments regression passed at e57f16a; new diagnostics pending CI; advanced samplers and rank-normalized diagnostics remain out of scope |
 | 23 | Asynchronous thread islands with shared bounded Pareto archive | Cross-platform regression at 0d5ef75; not a pagmo island implementation or MPI scheduler |
 | 24 | Weighted Fisher information and eigenspace/rank diagnostics | Full/rank-deficient tests passed at e57f16a; local diagnostic only |
-| 25 | Actual pinned EONSim elastic FSI synthetic single-material parameter inverse | New physical solver CI added; await numerical evidence; not patient data or production multivariate FSI |
+| 25 | Actual pinned EONSim elastic FSI synthetic single-material parameter inverse | Actual run 49105940045/job 151054449971 passed: 14 solves, E=112.314453125 vs 112.3; held-out velocity relative error 0.0001306717565; not patient data or production multivariate FSI |
 
 The pinned EOPT-01–15 baseline d5af052 passed all 12 CI jobs in run 49105043947.
 Do not relabel interface-only or mocked scheduler tests as production acceptance.
 
 Dakota first runtime attempt downloaded the official archive successfully but failed before invocation because libhdf5_hl.so.100 was missing (run 49105940045). The next attempt installs native RHEL8 HDF5/BLAS/LAPACK/MPI runtime libraries and records ldd output. Archive SHA-256 is pinned to the bytes observed from the official release download in that run; this is an observed checksum, not an independently signed publisher checksum.
+
+At ba1a83a, all three platform core jobs passed 19/19 tests including sequential GP, classical split R-hat/ESS, asynchronous Pareto and campaign recovery. PETSc passed 25/25 at d1ec040, including MatShell tangent/adjoint with 1 and 2 ranks. Slurm account queries must use JobID (array job/task identifiers), not JobIDRaw (raw individual IDs); the controller now explicitly requests JobID and rejects locked rows before retry. Official reference: https://slurm.schedmd.com/sacct.html .

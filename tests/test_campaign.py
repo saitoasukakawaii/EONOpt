@@ -18,8 +18,15 @@ class Campaign(unittest.TestCase):
             fake=lambda *a,**k:"123"
             self.assertEqual(submit(root,query=no_query,execute=fake)["indices"],[0,1,2])
             worker(root,0)
-            query=lambda *a,**k:"123_0|COMPLETED|0:0\n123_1|FAILED|1:0\n123_2|RUNNING|0:0\n123_2.batch|RUNNING|0:0\n"
+            def query(args, **kwargs):
+                self.assertIn("--format=JobID%100,State,ExitCode",args)
+                return "123_0|COMPLETED|0:0\n123_1|FAILED|1:0\n123_2|RUNNING|0:0\n123_2.batch|RUNNING|0:0\n"
             self.assertEqual([r["state"] for r in status(root,query)["rows"]],["VERIFIED","FAILED","RUNNING"])
+            row_lock=root/"rows"/"1"/"controller.lock"
+            row_lock.mkdir(parents=True)
+            self.assertEqual(status(root,query)["rows"][1]["state"],"LOCKED")
+            self.assertFalse(submit(root,True,query,lambda *a,**k:"124")["submitted"])
+            row_lock.rmdir()
             self.assertEqual(submit(root,True,query,lambda *a,**k:"124")["indices"],[1])
             self.assertEqual(worker(root,1)["receipt"]["responses"],[4])
             self.assertEqual(parse_sacct("123_1|CANCELLED by 12|0:0\n","123"),{1:"CANCELLED"})

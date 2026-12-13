@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 import uuid
-from eonopt_run import canonical, digest, file_digest, read_json, write_json, run, numeric
+from eonopt_run import canonical, digest, file_digest, read_json, write_json, run, numeric, request
 
 
 def material_identity(spec):
@@ -82,7 +82,7 @@ def parse_sacct(output, job):
         states[index] = state
     return states
 
-def row_success(root, index):
+def row_success(root, index, manifest, spec, points):
     path = root / "rows" / f"{index}.json"
     if not path.exists():
         return False
@@ -90,16 +90,19 @@ def row_success(root, index):
     if row.get("status") != "success":
         return False
     receipt = row["receipt"]
+    if not re.fullmatch(r"[0-9a-f]{64}", receipt["key"]) or not re.fullmatch(r"attempt-[0-9a-f]{32}", receipt["attempt"]):
+        raise RuntimeError("invalid campaign receipt path")
     req = root / "runs" / receipt["key"] / receipt["attempt"] / "request.json"
     raw = req.with_name("responses.json")
     request = read_json(req)
-    m, _, points = load(root)
-    if row["index"] != index or row["campaign"] != m["id"] or row["point"] != points[index] or row["spec_sha256"] != m["spec_sha256"] or not raw.is_file() or file_digest(raw) != receipt["response_sha256"] or digest(canonical(request)) != receipt["key"] or numeric(read_json(raw)["responses"], len(receipt["responses"])) != receipt["responses"]:
+    if request["parameters"] != dict(zip(spec["parameters"], points[index])) or request["responses"] != spec["responses"] or request["identity"] != spec["identity"] or request["deterministic"] is not True:
+        raise RuntimeError("campaign response does not belong to the declared experiment")
+    if row["index"] != index or row["campaign"] != manifest["id"] or row["point"] != points[index] or row["spec_sha256"] != manifest["spec_sha256"] or not raw.is_file() or file_digest(raw) != receipt["response_sha256"] or digest(canonical(request)) != receipt["key"] or numeric(read_json(raw)["responses"], len(receipt["responses"])) != receipt["responses"]:
         raise RuntimeError("invalid campaign success receipt")
     return True
 
 def status(root, query=subprocess.check_output):
-    m, _, points = load(root)
+    m, spec, points = load(root)
     latest = {}
     uncertain = False
     for submission in m["submissions"]:
@@ -107,7 +110,7 @@ def status(root, query=subprocess.check_output):
             uncertain = True
             continue
         job = submission["job_id"]
-        command = ["sacct", "-n", "-P", "-j", job, "--format=JobIDRaw,State,ExitCode"]
+        command = ["sacct", "-n", "-P", "-j", job, "--format=JobID%100,State,ExitCode"]
         if submission.get("cluster"):
             command += ["-M", submission["cluster"]]
         text = query(command, text=True)
@@ -116,8 +119,10 @@ def status(root, query=subprocess.check_output):
             latest[index] = states.get(index, "UNKNOWN")
     rows = []
     for index in range(len(points)):
-        if row_success(root, index):
+        if row_success(root, index, m, spec, points):
             state = "VERIFIED"
+        elif (root / "rows" / str(index) / "controller.lock").exists():
+            state = "LOCKED"
         else:
             state = latest.get(index, "UNSUBMITTED")
         rows.append({"index": index, "state": state})
@@ -165,7 +170,7 @@ def reconcile(root, intent, job_id, query=subprocess.check_output):
         if len(entries) != 1:
             raise RuntimeError("unknown or already resolved submission intent")
         entry = entries[0]
-        output = query(["sacct", "-n", "-P", "-j", job_id, "--format=JobIDRaw,JobName%100,State"], text=True)
+        output = query(["sacct", "-n", "-P", "-j", job_id, "--format=JobID%100,JobName%100,State"], text=True)
         found = set()
         for line in output.splitlines():
             fields = line.split("|")
@@ -189,8 +194,12 @@ def worker(root, index):
     row_dir = root / "rows" / str(index)
     row_dir.mkdir(exist_ok=True)
     with exclusive(row_dir):
-        if row_success(root, index):
-            return read_json(root / "rows" / f"{index}.json")
+        if row_success(root, index, m, spec, points):
+            row = read_json(root / "rows" / f"{index}.json")
+            current, _ = request(spec, points[index])
+            if digest(canonical(current)) != row["receipt"]["key"]:
+                raise RuntimeError("worker runtime identity changed; create a new campaign")
+            return row
         try:
             receipt = run(spec, points[index], root / "runs")
         except Exception as e:
