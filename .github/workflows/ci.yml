@@ -176,6 +176,11 @@ jobs:
         run: bash tools/ci_slurm_setup.sh
       - name: Actual scheduler failure/retry
         run: python3 tools/slurm_smoke.py --root slurm-evidence
+      - name: Actual srun task placement on the disposable node
+        run: |
+          mkdir -p slurm-evidence/rank-probe
+          timeout 180 srun --partition=ci --nodes=1 --ntasks=2 --ntasks-per-node=2 --cpus-per-task=1 --time=00:02:00 --kill-on-bad-exit=1 python3 tools/slurm_rank_probe.py record slurm-evidence/rank-probe
+          python3 tools/slurm_rank_probe.py verify slurm-evidence/rank-probe --nodes 1 --tasks-per-node 2 --cpus-per-task 1
       - if: always()
         name: Collect scheduler diagnostics (no configuration secrets)
         run: |
@@ -192,6 +197,7 @@ jobs:
           name: slurm-runtime-evidence
           path: |
             slurm-evidence/report.json
+            slurm-evidence/rank-probe/*.json
             slurm-evidence/campaign/manifest.json
             slurm-evidence/campaign/rows/*.json
             slurm-evidence/campaign/runs/**/receipt.json
