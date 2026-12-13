@@ -479,6 +479,19 @@ jobs:
           python3 joint-eonsim/cases/fsi/generate_domains.py --output joint-build/case
           python3 joint-coupling/tools/generate_fsi_multiport.py joint-build/case joint-build/case-multi
           python3 tools/native_multiscale_inverse.py joint-build/case-multi/case.yaml joint-build/eonopt_multiscale_forward "$CONDA_PREFIX/bin/mpiexec" joint-coupling --root joint-build/evidence
+          python3 tools/audit_inverse.py joint-build/evidence/problem.json joint-build/evidence/inverse joint-build/evidence/independent_audit.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("joint-build/evidence")
+          audit=json.loads((root/"independent_audit.json").read_text())
+          report=json.loads((root/"inverse/inverse_report.json").read_text())
+          tol=json.loads((root/"problem.json").read_text())["options"]["gradient_tolerance"]
+          if audit["data_rank"]!=audit["parameter_count"]:
+              raise SystemExit("native joint data Jacobian rank deficient")
+          if report["calibration"]["reason"]!="converged" or audit["projected_gradient"]>tol+1e-12:
+              raise SystemExit("parameter recovery is not a strict independent stationarity pass")
+          PY
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -490,5 +503,6 @@ jobs:
             joint-build/evidence/inverse/*.html
             joint-build/evidence/**/request.json
             joint-build/evidence/**/receipt.json
+            joint-build/evidence/**/success.json
             joint-build/evidence/**/responses.json
           if-no-files-found: warn
