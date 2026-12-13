@@ -102,3 +102,16 @@ set_tests_properties(fsi_physical_pc_mpi2 PROPERTIES FIXTURES_REQUIRED action_sc
 # New scaled, noisy heterogeneous group calibration with independent held-out steps.
 add_test(NAME fsi_young_groups_noisy_trust_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_young_groups> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/young-groups-noisy-trust" noisy-trust ${MPIEXEC_POSTFLAGS})
 set_tests_properties(fsi_young_groups_noisy_trust_mpi2 PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 900)
+
+add_executable(eonopt_fsi_owned_young test_owned_young.cpp)
+target_include_directories(eonopt_fsi_owned_young PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+target_compile_definitions(eonopt_fsi_owned_young PRIVATE EONOPT_HAS_PETSC=1)
+target_link_libraries(eonopt_fsi_owned_young PRIVATE EONSim::core)
+add_test(NAME fsi_owned_young_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_young> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-young-verify" verify ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_owned_young_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 480)
+add_test(NAME fsi_owned_field_benchmark_serial COMMAND eonopt_fsi_owned_young "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-young-benchmark-1" benchmark)
+set_tests_properties(fsi_owned_field_benchmark_serial PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 480 RUN_SERIAL TRUE)
+foreach(ranks 2 4)
+  add_test(NAME fsi_owned_field_benchmark_mpi${ranks} COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} ${ranks} ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_young> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-young-benchmark-${ranks}" benchmark ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(fsi_owned_field_benchmark_mpi${ranks} PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 480 RUN_SERIAL TRUE)
+endforeach()
