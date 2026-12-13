@@ -316,9 +316,12 @@ jobs:
             -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
           cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions eonopt_fsi_action_inverse eonopt_fsi_young_groups eonopt_fsi_physical_pc eonopt_fsi_owned_young --parallel 2
           ctest --test-dir stage-build -V --output-on-failure
+          python3 tools/owned_field_benchmark_report.py stage-build/Testing/Temporary/LastTest.log stage-build/owned-field-report.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: fsi-global-stage-evidence
-          path: stage-build/Testing/Temporary/LastTest.log
+          path: |
+            stage-build/Testing/Temporary/LastTest.log
+            stage-build/owned-field-report.json
           if-no-files-found: warn
