@@ -1,4 +1,5 @@
 #include "action_fixture.hpp"
+#include <eonopt/laplace.hpp>
 #include <eonopt/hpc_backends.hpp>
 #include <limits>
 using namespace action_fixture;
@@ -202,6 +203,51 @@ void hessian(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& ro
         (int)p.size(),sym,error,std::inner_product(hv.begin(),hv.end(),v.begin(),0.)));
     gate(error<5e-5,"FSI field Gauss-Newton vs full nonlinear gradient FD at zero residual");
 }
+// Distinct audit of the posterior functional variance: construct a small dense
+// reference only in this test. The precision solver uses callback actions,
+// with diagonal scaling, and never reads the dense matrix.
+void laplace(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root){
+    GaussNewton gn{comm,mesh,c,root};
+    const eonopt::Vector scale{100.,.5,1.,100.,100.};
+    const auto n=scale.size();
+    std::size_t calls=0;
+    eonopt::Model H=[&](const eonopt::Vector& z){
+        auto p=z;for(std::size_t i=0;i<n;++i)p[i]*=scale[i];
+        auto g=gn.apply(p,root/("precision-"+std::to_string(++calls)));
+        for(std::size_t i=0;i<n;++i)g[i]*=scale[i];
+        return g;
+    };
+    eonopt::Matrix dense(n,eonopt::Vector(n)),L(n,eonopt::Vector(n));
+    eonopt::PrecisionOptions o;o.relative_tolerance=1e-8;o.max_iterations=30;o.diagonal.resize(n);
+    for(std::size_t j=0;j<n;++j){
+        eonopt::Vector e(n);e[j]=1.;auto col=H(e);
+        for(std::size_t i=0;i<n;++i)dense[i][j]=col[i];
+        o.diagonal[j]=col[j];
+    }
+    // Independent direct Cholesky in the verification-only five-dimensional
+    // coordinate space. Reject asymmetry before using the lower triangle.
+    for(std::size_t i=0;i<n;++i)for(std::size_t j=0;j<=i;++j){
+        double s=dense[i][j];
+        gate(std::abs(s-dense[j][i])<1e-8*std::sqrt(o.diagonal[i]*o.diagonal[j]),"FSI precision symmetry");
+        for(std::size_t k=0;k<j;++k)s-=L[i][k]*L[j][k];
+        if(i==j){gate(s>0&&std::isfinite(s),"FSI precision positive definiteness");L[i][j]=std::sqrt(s);}
+        else L[i][j]=s/L[j][j];
+    }
+    // Physical scalar functional E_group0 - E_group1, derivative in z.
+    const eonopt::Vector g{0.,0.,0.,scale[3],-scale[4]};
+    auto y=g;for(std::size_t i=0;i<n;++i){
+        for(std::size_t j=0;j<i;++j)y[i]-=L[i][j]*y[j];
+        y[i]/=L[i][i];
+    }
+    const double expected=std::inner_product(y.begin(),y.end(),y.begin(),0.);
+    const auto before=calls;
+    auto out=eonopt::laplace_variance(H,g,o);
+    const double err=std::abs(out.variance-expected)/expected;
+    gate(out.solve.converged&&out.solve.actions==calls-before&&expected>0&&err<1e-6,"FSI functional variance vs dense reference");
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_LAPLACE_VARIANCE variance=%.17g dense=%.17g relative=%.17g residual=%.17g iterations=%d actions=%d reference_actions=%d PASS\n",
+        out.variance,expected,err,out.solve.residual_norm,(int)out.solve.iterations,(int)out.solve.actions,(int)before));
+}
+
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;
@@ -214,10 +260,11 @@ int main(int argc,char** argv){
         // group metadata, identical for all ranks. Production field input needs
         // a partition-native distributed material mapping.
         auto global=read_fsi_domains(c.mesh,c.fsi.domains);basis(c,global);auto mesh=partition(comm,c,root);
-        if(std::string(argv[3])=="hessian"){
+        if(std::string(argv[3])=="hessian"||std::string(argv[3])=="laplace"){
             c.fsi.young_groups[0].value=112.6;c.fsi.young_groups[1].value=153.4;
             EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
-            hessian(comm,mesh,c,root);
+            if(std::string(argv[3])=="laplace")laplace(comm,mesh,c,root);
+            else hessian(comm,mesh,c,root);
         }else{audit(comm,mesh,c,root);if(!alpha)optimize(comm,mesh,c,root);}
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())status=1;return status;
