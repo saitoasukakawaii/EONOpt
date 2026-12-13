@@ -149,7 +149,7 @@ def _execute(problem, root):
     initial_holdout = evaluate(x0, holdout, "initial_holdout")
     o = problem["options"]
     result = calibrate(residual, x0, problem["lower"], problem["upper"], budget=o["budget"],
-                       step=o["fd_step"], tolerance=o["gradient_tolerance"], max_iterations=o["iterations"])
+                       step=o["fd_step"], tolerance=o["gradient_tolerance"], max_iterations=o["iterations"], min_unit_step=0.)
     x = result["parameters"]
     final_data = evaluate(x, training, "final_audit")
     final_holdout = evaluate(x, holdout, "final_holdout")
