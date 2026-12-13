@@ -154,18 +154,28 @@ struct PetscPrecisionAudit {
     KSPConvergedReason reason=KSP_CONVERGED_ITERATING;
     PetscReal residual=0.,rhs_norm=0.,tolerance=0.;
 };
+namespace spatial_detail {
+inline PetscErrorCode apply_fixed_inverse(PC pc,Vec x,Vec y){
+    PetscFunctionBeginUser;void* raw=nullptr;PetscCall(PCShellGetContext(pc,&raw));
+    PetscCheck(raw,PetscObjectComm((PetscObject)pc),PETSC_ERR_ARG_WRONGSTATE,"Missing fixed inverse PC");
+    PetscCall(MatMult(static_cast<Mat>(raw),x,y));PetscFunctionReturn(0);
+}
+}
 // Dedicated zero-initial-guess CG. Optional P supplies a positive diagonal
-// for Jacobi; otherwise PCNONE. No options-database override of CG or the
+// for Jacobi; alternatively inverse_pc is a fixed linear SPD inverse map.
+// Otherwise PCNONE. No options-database override of CG or the
 // convergence contract. Independently evaluate true residual after KSPSolve.
 inline PetscErrorCode solve_spatial_precision(Mat H,Vec rhs,Vec x,const PetscPrecisionOptions& options={},
-                                              PetscPrecisionAudit* audit=nullptr,Mat P=nullptr){
+                                              PetscPrecisionAudit* audit=nullptr,Mat P=nullptr,Mat inverse_pc=nullptr){
     using namespace spatial_detail;
     PetscFunctionBeginUser;
     PetscCheck(H&&rhs&&x&&rhs!=x,PETSC_COMM_SELF,PETSC_ERR_ARG_WRONG,"Invalid precision solve arguments");
     MPI_Comm comm=PetscObjectComm((PetscObject)H);
     PetscCheck(std::isfinite(options.rtol)&&options.rtol>0&&options.rtol<1&&std::isfinite(options.atol)&&options.atol>=0&&options.max_iterations>0,
         comm,PETSC_ERR_ARG_WRONG,"Invalid precision tolerances");
+    PetscCheck(!(P&&inverse_pc),comm,PETSC_ERR_ARG_WRONG,"Choose Jacobi matrix or fixed inverse PC, not both");
     PetscCall(same_layout(rhs,x));PetscCall(square_on(H,rhs));if(P)PetscCall(square_on(P,rhs));
+    if(inverse_pc)PetscCall(square_on(inverse_pc,rhs));
     PetscPrecisionAudit a;PetscCall(VecNorm(rhs,NORM_2,&a.rhs_norm));
     PetscCheck(std::isfinite(a.rhs_norm),comm,PETSC_ERR_FP,"Nonfinite precision RHS");
     a.tolerance=std::max(options.atol,options.rtol*a.rhs_norm);
@@ -176,7 +186,11 @@ inline PetscErrorCode solve_spatial_precision(Mat H,Vec rhs,Vec x,const PetscPre
         PetscReal min,max;PetscCall(VecMin(diag.v,nullptr,&min));PetscCall(VecNorm(diag.v,NORM_INFINITY,&max));
         PetscCheck(min>0&&std::isfinite(max),comm,PETSC_ERR_ARG_WRONG,"Nonpositive or nonfinite precision preconditioner diagonal");
     }
-    PetscCall(PCSetType(pc,P?PCJACOBI:PCNONE));PetscCall(KSPSetNormType(k.v,KSP_NORM_UNPRECONDITIONED));
+    if(inverse_pc){
+        PetscCall(PCSetType(pc,PCSHELL));PetscCall(PCShellSetContext(pc,inverse_pc));
+        PetscCall(PCShellSetApply(pc,apply_fixed_inverse));
+    }else PetscCall(PCSetType(pc,P?PCJACOBI:PCNONE));
+    PetscCall(KSPSetNormType(k.v,KSP_NORM_UNPRECONDITIONED));
     PetscCall(KSPSetTolerances(k.v,options.rtol,options.atol,PETSC_DEFAULT,options.max_iterations));
     PetscCall(KSPSetInitialGuessNonzero(k.v,PETSC_FALSE));PetscCall(VecSet(x,0.));
     PetscCall(KSPSolve(k.v,rhs,x));PetscCall(KSPGetConvergedReason(k.v,&a.reason));PetscCall(KSPGetIterationNumber(k.v,&a.iterations));
@@ -187,10 +201,10 @@ inline PetscErrorCode solve_spatial_precision(Mat H,Vec rhs,Vec x,const PetscPre
     PetscFunctionReturn(0);
 }
 inline PetscErrorCode spatial_functional_variance(Mat H,Vec gradient,Vec work,PetscReal* variance,
-    const PetscPrecisionOptions& options={},PetscPrecisionAudit* audit=nullptr,Mat P=nullptr){
+    const PetscPrecisionOptions& options={},PetscPrecisionAudit* audit=nullptr,Mat P=nullptr,Mat inverse_pc=nullptr){
     PetscFunctionBeginUser;
     PetscCheck(variance,PETSC_COMM_SELF,PETSC_ERR_ARG_NULL,"Missing functional variance output");
-    PetscCall(solve_spatial_precision(H,gradient,work,options,audit,P));
+    PetscCall(solve_spatial_precision(H,gradient,work,options,audit,P,inverse_pc));
     PetscScalar v;PetscCall(VecDot(gradient,work,&v));
     PetscReal real=PetscRealPart(v);
     PetscCheck(std::isfinite(real)&&real>=0,PetscObjectComm((PetscObject)H),PETSC_ERR_FP,"Invalid functional variance");
