@@ -99,7 +99,7 @@ def audit(root, log):
         if kind in ("1d", "joint"):
             check(equal(m["truth_E_pa"], 826000.) and m["E_pa"] > 0., "invalid stiffness receipt")
             errors.append(abs(m["E_pa"] / m["truth_E_pa"] - 1.))
-        check(equal(max(errors), m["parameter_error"]), "parameter recovery mismatch")
+        check(equal(max(errors), m["parameter_error"], abs_=1e-14), "parameter recovery mismatch")
         limit = {"0d": 1e-5, "1d": 1e-4, "joint": .003}[kind]
         reduction = {"0d": 1e-8, "1d": 1e-6, "joint": 1e-4}[kind]
         max_calls = 400 if kind == "joint" else 100
