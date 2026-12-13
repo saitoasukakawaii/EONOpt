@@ -1,6 +1,7 @@
 #pragma once
 #ifdef EONOPT_HAS_PETSC
 #include <petscksp.h>
+#include "eonopt/petsc_fixed_galerkin.hpp"
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -45,6 +46,7 @@ class PetscLowerBlockPC {
         Vec solution=nullptr,rhs=nullptr,work=nullptr;
         VecScatter scatter=nullptr;
         KSP ksp=nullptr;
+        std::unique_ptr<PetscFixedGalerkin> multigrid;
         ~Block(){
             if(ksp)KSPDestroy(&ksp);
             if(scatter)VecScatterDestroy(&scatter);
@@ -92,7 +94,7 @@ public:
     }
     PetscErrorCode initialize(Mat p,const std::vector<std::vector<PetscInt>>& owned_rows,
                               MatSolverType factor=MATSOLVERMUMPS,
-                              const std::vector<BlockSchurCorrection>& corrections={}){
+                              const std::vector<BlockSchurCorrection>& corrections={},const std::vector<int>& multigrid={}){
         static_assert(std::is_same<PetscScalar,double>::value,"block PC requires real double PETSc");
         PetscFunctionBeginUser;
         PetscCheck(p,PETSC_COMM_SELF,PETSC_ERR_ARG_NULL,"Missing block preconditioner matrix");
@@ -140,6 +142,11 @@ public:
         }
         for(int i=0;i<count;++i)for(int j=0;j<=i;++j)
             PetscCall(MatCreateSubMatrix(p,blocks_[i]->rows,blocks_[j]->rows,MAT_INITIAL_MATRIX,&lower_[static_cast<std::size_t>(i)*count+j]));
+        int mg_count=multigrid.size()<=32?static_cast<int>(multigrid.size()):-1,ml=0,mh=0;
+        PetscCallMPI(MPI_Allreduce(&mg_count,&ml,1,MPI_INT,MPI_MIN,comm_));PetscCallMPI(MPI_Allreduce(&mg_count,&mh,1,MPI_INT,MPI_MAX,comm_));
+        PetscCheck(ml>=0&&ml==mh,comm_,PETSC_ERR_ARG_WRONG,"Multigrid block count differs");
+        for(auto i:multigrid){int low=0,high=0;PetscCallMPI(MPI_Allreduce(&i,&low,1,MPI_INT,MPI_MIN,comm_));PetscCallMPI(MPI_Allreduce(&i,&high,1,MPI_INT,MPI_MAX,comm_));
+            PetscCheck(low==high&&i>=0&&i<count,comm_,PETSC_ERR_ARG_WRONG,"Invalid multigrid block");}
         for(auto c:corrections)PetscCall(schur(p,c.target,c.eliminate));
         for(int i=0;i<count;++i){
             auto& b=*blocks_[i];auto d=at(i,i);PetscInt begin,end;
@@ -148,7 +155,13 @@ public:
             PetscCheck(end-begin==static_cast<PetscInt>(owned_rows[i].size()),comm_,PETSC_ERR_ARG_SIZ,"Subblock vector layout changed");
             PetscCall(ISCreateStride(comm_,end-begin,begin,1,&b.to));PetscCall(VecScatterCreate(layout_,b.rows,b.solution,b.to,&b.scatter));
             PetscCall(KSPCreate(comm_,&b.ksp));PetscCall(KSPSetOperators(b.ksp,d,d));PetscCall(KSPSetType(b.ksp,KSPPREONLY));
-            PC pc=nullptr;PetscCall(KSPGetPC(b.ksp,&pc));PetscCall(PCSetType(pc,PCLU));PetscCall(PCFactorSetMatSolverType(pc,factor));
+            PC pc=nullptr;PetscCall(KSPGetPC(b.ksp,&pc));
+            if(std::find(multigrid.begin(),multigrid.end(),i)!=multigrid.end()){
+                int ok=1,all_ok=0;try{b.multigrid=std::make_unique<PetscFixedGalerkin>();}catch(...){ok=0;}
+                PetscCallMPI(MPI_Allreduce(&ok,&all_ok,1,MPI_INT,MPI_MIN,comm_));
+                PetscCheck(all_ok,comm_,PETSC_ERR_MEM,"Block multigrid allocation failed");
+                PetscCall(b.multigrid->initialize(d));PetscCall(b.multigrid->attach(pc));
+            }else{PetscCall(PCSetType(pc,PCLU));PetscCall(PCFactorSetMatSolverType(pc,factor));}
             PetscCall(KSPSetErrorIfNotConverged(b.ksp,PETSC_TRUE));PetscCall(KSPSetUp(b.ksp));
         }
         ready_=true;PetscFunctionReturn(0);
