@@ -66,3 +66,7 @@ At ba1a83a, all three platform core jobs passed 19/19 tests including sequential
 - EOPT-28: PETSc distributed fixed-layout binary disk checkpoint and segment adjoint replay, integrity/identity checks and one-/two-rank verification. Real FSI internal history/checkpoint integration remains open.
 - EOPT-29: isolated actual Slurm single-node CI with SlurmDBD/MariaDB, real failed array row retry and verified-row reuse. Requires hosted-runner verification; this does not qualify an institutional production cluster.
 - EOPT-30: combined build of eight optional numerical backends plus installed-package consumer build and test. Requires current CI evidence.
+
+## EOPT-31–40 continuation
+- EOPT-31: narrow actual EONSim kernel consumer, fixed-history partials for inlet pressure, solid Young modulus (three constitutive laws), solid density; state tangent transpose dot test. No assembled global FSI derivative claim. Upstream main pinned at 833b28a.
+- EOPT-32–34: generalized multi-lag discrete tangent/adjoint reference and variable BDF2/first-order generalized-alpha augmented state tests. Full FSI projected assembly, second-order wall/mesh/RCR history and reverse solve remain integration gates.
