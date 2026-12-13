@@ -3,6 +3,8 @@
 #include <eonopt/petsc_material_inverse.hpp>
 #include <eonopt/petsc_trust_newton.hpp>
 #include <eonopt/petsc_ritz_inverse.hpp>
+#include <eonopt/petsc_prior_woodbury.hpp>
+#include <eonopt/petsc_posterior.hpp>
 #include <limits>
 
 using namespace action_fixture;
@@ -343,19 +345,100 @@ void inverse(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& ro
     report_rank_peak_rss(comm);
 }
 
+
+// Local Gaussian material uncertainty at a fixed synthetic FSI trajectory.
+// The diagonal prior is deliberately nonuniform, and its strength is a
+// declared synthetic choice, not an estimated physiological covariance.
+struct PosteriorOperator {
+    std::function<PetscErrorCode(Vec,Vec)> apply;
+    static PetscErrorCode multiply(Mat matrix,Vec x,Vec y){
+        PetscFunctionBeginUser;void* raw=nullptr;PetscCall(MatShellGetContext(matrix,&raw));
+        PetscCall(static_cast<PosteriorOperator*>(raw)->apply(x,y));PetscFunctionReturn(0);
+    }
+};
+void posterior(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root){
+    using namespace eonopt;
+    using eonopt::spatial_detail::MatWork;
+    Field f(comm,mesh,c);const auto field=f.values(f.p.get());
+    PetscInt n,np,lo,hi;EONSIM_PETSC(VecGetSize(f.p.get(),&n));EONSIM_PETSC(VecGetLocalSize(f.p.get(),&np));
+    EONSIM_PETSC(VecGetOwnershipRange(f.p.get(),&lo,&hi));gate(n>2,"insufficient material posterior controls");
+    auto uniform=duplicate(f.p.get()),mode=duplicate(f.p.get()),hm=duplicate(f.p.get()),g0=duplicate(f.p.get()),g1=duplicate(f.p.get());
+    auto estimate=duplicate(f.p.get()),se=duplicate(f.p.get()),work=duplicate(f.p.get());
+    EONSIM_PETSC(VecSet(uniform.get(),1./std::sqrt(double(n))));
+    std::size_t actions=0;
+    auto data_action=[&](Vec input,Vec output){
+        double q=0.;auto h=gauss_newton(f,mesh,c,field,input,root/("posterior-H-"+std::to_string(++actions)),q,false,false);
+        EONSIM_PETSC(VecCopy(h.get(),output));
+    };
+    data_action(uniform.get(),mode.get());
+    const double norm_mode=norm(mode.get());gate(norm_mode>0.,"empty posterior curvature mode");
+    EONSIM_PETSC(VecScale(mode.get(),1./norm_mode));data_action(mode.get(),hm.get());
+    const double lambda=dot(mode.get(),hm.get());gate(lambda>0.&&std::isfinite(lambda),"invalid posterior Ritz value");
+    EONSIM_PETSC(VecAXPY(hm.get(),-lambda,mode.get()));
+    const double ritz_residual=norm(hm.get())/lambda;
+    const double alpha=std::max(1e-4,10.*lambda);
+    MatWork Q,S,H;
+    EONSIM_PETSC(MatCreateAIJ(comm,np,np,n,n,1,nullptr,0,nullptr,&Q.v));
+    EONSIM_PETSC(MatCreateAIJ(comm,np,np,n,n,1,nullptr,0,nullptr,&S.v));
+    // Local axial locations are used for a physical mean and axial contrast.
+    std::vector<double> centers;
+    double xmin=std::numeric_limits<double>::infinity(),xmax=-xmin;
+    for(const auto& cell:mesh.cells)if(cell.physical_tag==c.fsi.domains.solid_region){
+        double x=0.;for(auto node:cell.nodes)x+=mesh.nodes[node].position[0]/4.;
+        centers.push_back(x);xmin=std::min(xmin,x);xmax=std::max(xmax,x);
+    }
+    double a,b;MPI_Allreduce(&xmin,&a,1,MPI_DOUBLE,MPI_MIN,comm);MPI_Allreduce(&xmax,&b,1,MPI_DOUBLE,MPI_MAX,comm);
+    gate(b>a&&centers.size()==f.ids.size(),"invalid posterior axial geometry");
+    for(PetscInt i=lo;i<hi;++i){
+        const double t=std::clamp((centers[static_cast<std::size_t>(i-lo)]-a)/(b-a),0.,1.);
+        const double q=alpha*(1.+.5*t);
+        EONSIM_PETSC(MatSetValue(Q.v,i,i,q,INSERT_VALUES));EONSIM_PETSC(MatSetValue(S.v,i,i,1./q,INSERT_VALUES));
+        EONSIM_PETSC(VecSetValue(g0.get(),i,1./n,INSERT_VALUES));EONSIM_PETSC(VecSetValue(g1.get(),i,(2*t-1.)/n,INSERT_VALUES));
+    }
+    for(Mat m:{Q.v,S.v}){EONSIM_PETSC(MatAssemblyBegin(m,MAT_FINAL_ASSEMBLY));EONSIM_PETSC(MatAssemblyEnd(m,MAT_FINAL_ASSEMBLY));}
+    for(Vec g:{g0.get(),g1.get()}){EONSIM_PETSC(VecAssemblyBegin(g));EONSIM_PETSC(VecAssemblyEnd(g));}
+    PosteriorOperator context{[&](Vec x,Vec y)->PetscErrorCode{
+        try{data_action(x,y);EONSIM_PETSC(MatMult(Q.v,x,work.get()));EONSIM_PETSC(VecAXPY(y,1.,work.get()));return 0;}
+        catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
+        catch(...){SETERRQ(comm,PETSC_ERR_LIB,"material posterior precision failed");}
+    }};
+    EONSIM_PETSC(MatCreateShell(comm,np,np,n,n,&context,&H.v));
+    EONSIM_PETSC(MatShellSetOperation(H.v,MATOP_MULT,(void(*)(void))PosteriorOperator::multiply));
+    EONSIM_PETSC(MatShellSetOperation(H.v,MATOP_MULT_TRANSPOSE,(void(*)(void))PosteriorOperator::multiply));
+    PetscPriorWoodburyInverse pc;EONSIM_PETSC(pc.initialize(S.v,{mode.get()},{lambda}));
+    PetscPrecisionOptions options;options.rtol=1e-7;options.max_iterations=30;
+    std::vector<std::vector<double>> covariance;PetscPosteriorAudit functional,diagonal;
+    EONSIM_PETSC(spatial_posterior_covariance(H.v,{g0.get(),g1.get()},covariance,options,&functional,nullptr,pc.get(),1e-6));
+    for(int j=0;j<2;++j){
+        auto g=j==0?g0.get():g1.get();EONSIM_PETSC(MatMult(S.v,g,work.get()));
+        const double upper=dot(g,work.get());
+        gate(covariance[j][j]>0.&&covariance[j][j]<=upper*(1.+1e-6),"posterior functional prior variance bound");
+    }
+    gate(covariance[0][0]*covariance[1][1]>=covariance[0][1]*covariance[0][1],"posterior functional PSD gate");
+    // Four probes exercise the real FSI path, not a statistical precision
+    // qualification. The larger analytic algebra test checks estimator accuracy.
+    EONSIM_PETSC(spatial_posterior_diagonal(H.v,estimate.get(),se.get(),4,20261213,options,&diagonal,nullptr,pc.get(),&f.ids));
+    PetscReal max_se,min_estimate;EONSIM_PETSC(VecNorm(se.get(),NORM_INFINITY,&max_se));EONSIM_PETSC(VecMin(estimate.get(),nullptr,&min_estimate));
+    gate(std::isfinite(max_se)&&std::isfinite(min_estimate)&&functional.solves==2&&diagonal.solves==4,"posterior receipt");
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_MATERIAL_POSTERIOR controls=%lld mean_variance=%.17g contrast_variance=%.17g covariance=%.17g symmetry=%.17g min_diagonal_estimate=%.17g max_sampling_se=%.17g max_residual_ratio=%.17g prior_alpha=%.17g ritz_value=%.17g ritz_residual=%.17g probes=%llu actions=%llu PASS\n",
+        (long long)n,covariance[0][0],covariance[1][1],covariance[0][1],functional.symmetry_error,(double)min_estimate,(double)max_se,
+        (double)std::max(functional.max_residual_ratio,diagonal.max_residual_ratio),alpha,lambda,ritz_residual,diagonal.solves,(unsigned long long)actions));
+}
+
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;int rc=0;
     try{
         gate(argc>=4,"case, fresh directory and scheme required");auto comm=PETSC_COMM_WORLD;
         fs::path root=argv[2];fresh_directory(comm,root);
-        const std::string mode=argv[3];bool alpha=mode=="alpha";gate(alpha||mode=="bdf2"||mode=="inverse-cell"||mode=="inverse-basis","unknown material history scheme");
+        const std::string mode=argv[3];bool alpha=mode=="alpha";gate(alpha||mode=="bdf2"||mode=="inverse-cell"||mode=="inverse-basis"||mode=="posterior","unknown material history scheme");
         auto c=fixture_config(argv[1],root/"unused.vtu");c.fsi.steps=4;c.fsi.solid_law=SolidLaw::neo_hookean;
         c.time_integration.scheme=alpha?TimeScheme::generalized_alpha:TimeScheme::bdf2;c.time_integration.rho_infinity=.5;
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
         auto mesh=partition(comm,c,root);
         if(mode=="inverse-cell"||mode=="inverse-basis")inverse(comm,mesh,c,root,mode=="inverse-basis");
+        else if(mode=="posterior")posterior(comm,mesh,c,root);
         else verify(comm,mesh,c,root,alpha);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';rc=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())rc=1;return rc;
