@@ -69,15 +69,19 @@ inline PetscErrorCode create_spatial_basis(Vec parameter,const std::vector<Spati
     PetscCallMPI(MPI_Allreduce(&valid,&all,1,MPI_INT,MPI_MIN,comm));
     PetscCheck(all,comm,PETSC_ERR_ARG_WRONG,"Invalid convex spatial basis row, control index or output");
     const auto nr=static_cast<PetscInt>(rows.size());
-    PetscInt global_rows=0;
-    PetscCallMPI(MPI_Allreduce(&nr,&global_rows,1,MPIU_INT,MPI_SUM,comm));
-    PetscCheck(global_rows>0,comm,PETSC_ERR_ARG_SIZ,"Empty global spatial basis");
+    const unsigned long long local_count=static_cast<unsigned long long>(nr);
+    unsigned long long global_count=0;
+    PetscCallMPI(MPI_Allreduce(&local_count,&global_count,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,comm));
+    PetscCheck(global_count>0&&global_count<=static_cast<unsigned long long>(std::numeric_limits<PetscInt>::max()),
+        comm,PETSC_ERR_ARG_SIZ,"Empty or oversized global spatial basis");
+    const auto global_rows=static_cast<PetscInt>(global_count);
     std::vector<PetscInt> dn(rows.size(),0),on(rows.size(),0);
     for(std::size_t j=0;j<rows.size();++j)for(const auto& e:rows[j]){if(e.first>=lo&&e.first<hi)++dn[j];else ++on[j];}
     spatial_detail::MatWork b;
     PetscCall(MatCreateAIJ(comm,nr,np,global_rows,n,0,dn.data(),0,on.data(),&b.v));
     PetscCall(MatSetOption(b.v,MAT_NEW_NONZERO_ALLOCATION_ERR,PETSC_TRUE));
     PetscInt start,end;PetscCall(MatGetOwnershipRange(b.v,&start,&end));
+    PetscCheck(end-start==nr,comm,PETSC_ERR_PLIB,"Spatial basis row ownership mismatch");
     for(PetscInt j=0;j<nr;++j)for(const auto& e:rows[static_cast<std::size_t>(j)])
         PetscCall(MatSetValue(b.v,start+j,e.first,e.second,INSERT_VALUES));
     PetscCall(MatAssemblyBegin(b.v,MAT_FINAL_ASSEMBLY));PetscCall(MatAssemblyEnd(b.v,MAT_FINAL_ASSEMBLY));
