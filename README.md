@@ -1,16 +1,20 @@
 # EONOpt
 
-Independent C++17 parameter sensitivity, uncertainty quantification, calibration and optimization framework for scientific simulation.
+C++17 scientific parameter sensitivity, UQ, calibration and optimization framework.
 
-Core builds without external numerical dependencies. Build and test:
+## Build
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build --parallel 2
     ctest --test-dir build --output-on-failure
     ./build/eonopt_windkessel
 
-Optional backends: EONOPT_WITH_NLOPT, EONOPT_WITH_CERES, EONOPT_WITH_OPENTURNS. Enable only installed backends. Native tests include analytic Sobol/Jansen, Ishigami, Morris, finite differences and synthetic Windkessel calibration.
+Core has no mandatory numerical dependencies. Python 3.10+ is optional for external process orchestration and file-protocol tests.
 
-EONOpt owns the experiment and optimization layer. Physics solvers retain discretization, residuals, state updates and solver-specific sensitivities. Do not repeat accepted physical benchmarks without a relevant change. No license has been selected; see upstream dependencies for their own terms.
+Native features: bounded linear/log parameters, LHS and Monte Carlo hybrid design, Jansen Sobol, Morris, local Jacobian, weighted residuals, pattern search, uncertainty moments/quantiles, quadratic surrogate, Pareto filtering, forward dual numbers, tangent/adjoint and Taylor tests.
 
-Development branch: eopt-01-15.
+Optional CMake switches: EONOPT_WITH_NLOPT, EONOPT_WITH_CERES, EONOPT_WITH_OPENTURNS, EONOPT_WITH_IPOPT, EONOPT_WITH_PAGMO, EONOPT_WITH_PETSC. Enable only installed backends. Native C++ applications link EONOpt::eonopt. eonopt_cli exports physical sampling points and imports ordered responses. External scripts implement SHA-256 run identity, verified cache, batch workers, Dakota value-only protocol, Slurm array generation and EON solver adapters.
+
+See [execution contracts](docs/execution.md) and [acceptance ledger](docs/roadmap.md). Source existence does not imply third-party or physical-solver validation. The project does not yet have an owner-selected license.
+
+Keep large solver results on the compute server. Reuse previously accepted solver benchmarks when inputs, code and environment are unchanged.

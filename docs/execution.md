@@ -1,0 +1,66 @@
+# Experiment execution and integration
+
+## Scope and ownership
+
+EONOpt is a C++17 core plus an optional Python 3.10+ standard-library process runner. It owns parameter transformations, sampling, statistics, objectives, derivative interfaces and orchestration. Physics repositories own their residuals and state/mesh solvers. Never label a native fallback as an external backend; disabled dependencies are absent at build time.
+
+### Native design and external response exchange
+
+Create a space.txt with one row per parameter in the exact order used by the runner specification, e.g.:
+    
+    R 0.2 3 log
+    C 0.3 5 log
+
+    eonopt_cli sobol-design space.txt 1000 42 > points.json
+    python tools/eonopt_run.py batch spec.json points.json --root /server/runs --workers 4 > batch.json
+    python tools/export_values.py batch.json --response-index 0 > values.txt
+    eonopt_cli sobol-index space.txt 1000 42 values.txt
+
+The design file contains physical coordinates. Reuse the exact parameter space, N and seed for postprocessing; changing them changes the design identity. A Sobol run evaluates N*(d+2) rows. Keep the ordered receipt list, do not filter failed rows or reorder them. Never reuse Sobol results for different physical distributions. For optimizer callbacks the native C++ Model accepts physical coordinates; expensive external models should use the persistent runner or a project-specific IPC wrapper, not an unmanaged shell command.
+
+### Runner specification
+
+JSON example (replace paths, versions and identities with actual values):
+
+    {
+      "parameters":["R","C"],
+      "responses":["CO","P_AO"],
+      "identity":{"solver_revision":"actual-sha","configuration_id":"case-v1","data_id":"actual-mesh-hash","environment_id":"actual-build-hash","seed":42},
+      "command":["/absolute/python3","solver_adapter.py","adapter.json"],
+      "inputs":{"solver_adapter.py":"/absolute/tools/solver_adapter.py","adapter.json":"/absolute/adapter.json","template":"/absolute/case.json"},
+      "identity_files":["/absolute/eon-cardio0d"],
+      "deterministic":true,
+      "threads":1,
+      "timeout_seconds":3600
+    }
+
+Stage every material input including mesh, data, scripts and config; include actual solver executable and any additional dependencies in identity_files or the externally verified environment identity. Environment values are hashed, not logged. Only trusted commands, files and configurations are supported. Do not include credentials in command arguments or identity strings.
+
+Each request is keyed by SHA-256 of canonical inputs, physical values, command, declared identity, executable/file hashes, launcher and environment hash. Successful evaluations are reused only when deterministic=true, matching request and verified response digest. Failed attempts never become hits. Each attempt owns its working directory, raw stdout/stderr, configuration, responses and receipt. The lock directory prevents concurrent duplicate runs; after a crash, inspect owner/job and manually remove a stale lock only after confirming no process remains. No automatic lock stealing. Keep large data on the compute server; do not commit raw solver output to GitHub.
+
+### MPI and Slurm
+
+Set launcher to an explicit argv list, e.g. ["mpiexec","-n","4"] for a directly launched MPI executable. For the EONSim Python adapter use its own launcher property so only the solver is launched with MPI. Pass the required MPI/Slurm environment via inherit_env and environment. Stage the partition files and set -partition for multi-rank EONSim runs. Ensure local workers * ranks * threads do not exceed available resources.
+
+    python tools/eonopt_run.py slurm spec.json points.json --root /server/runs --ranks 4 --workers 8
+
+This prints an sbatch command and writes a job-array script with frozen spec/points. Add --submit only on a configured cluster. Scheduler-specific cancellation, process cleanup and stale locks require cluster validation. No Slurm server was available for local testing. On resume, rerun the same deterministic batch; verified successful rows are reused.
+
+### Dakota
+
+Use a fork analysis driver invoking python tools/dakota_driver.py SPEC CACHE PARAMETERS_FILE RESULTS_FILE. Configure Dakota standard parameters format, value-only ASV, matching variable and response descriptors. Driver rejects gradient/Hessian requests; no native fallback. See https://snl-dakota.github.io/docs/ for the selected Dakota version. The file protocol has unit tests; the Dakota executable itself must be tested separately.
+
+### EON solver adapters
+
+The adapter receives parameters.json in its attempt directory and writes responses.json only after success:
+- cardio: patch existing numeric JSON paths, execute eon-cardio0d CASE --out DIR, reject nonzero exits and converged=false; metrics paths refer to case.json summary.
+- mesh: patch recipe paths, execute eonmesh build then eonmesh check; extract quality.json metrics.
+- sim: replace each explicit @EONOPT:name@ YAML token exactly once, execute eonsim -case CASE -output solution.vtu, require status=success and unique numerical name=value fields. The caller owns physics-specific objective extraction beyond this protocol.
+
+Pinned actual executable smoke tests use tools/integration_smoke.py KIND REPO EXECUTABLE REVISION --root RUNS. These are new parameter points and do not replace solver verification. The smoke script uses declared identities and stores all raw output; it does not claim agreement with clinical data.
+
+### Optimization and differentiation
+
+Ipopt uses a dense objective/constraint Jacobian in physical coordinates transformed to normalized coordinates, finite constraint bounds and limited-memory Hessian. pagmo NSGA-II uses serial callback evaluation and fixed seed, returns nondominated points and actual model-call count. PETSc TAO accepts caller-owned distributed vectors and a collective value/gradient callback; the solver must initialize PETSc and supply correct reduced derivatives. Full-space PDE constraints, adjoint time checkpointing, Sacado/SUNDIALS integration and asynchronous islands are not validated by these first adapters.
+
+The native dual-number AD provider computes one directional pass per parameter. Tangent/adjoint interfaces delegate linear solves to the caller and assume an already converged state. Test gradient consistency with Taylor residuals before using any gradient-based optimizer; no finite difference substitution for an adjoint claim.
