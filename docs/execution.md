@@ -172,3 +172,18 @@ finite differences. It is a synthetic problem, not a patient-specific
 validation. A global MUMPS factorization of reduced P is still the reference
 adjoint PC; scalable transpose multigrid/Schur, measured RSS and large
 multi-node campaigns remain separate acceptance gates.
+
+### Regenerated history and HPC benchmark
+
+`solve_fsi_history_recomputed_actions` regenerates analytic local contribution coefficients every application, keeping sparse index/communication plans and frozen physical data only. Five history operators must report zero retained coefficients. The exact state shell and assembled frozen P are unchanged. The reference pressure Schur correction uses C-D diag(F)^-1 G; lower-block transpose is reverse order. Fixed Galerkin V-cycles use GAMG interpolation, paired Jacobi smoothing and coarse-only direct factors; check transpose identity and actual residuals for each physical block before production deployment.
+
+`replay_distributed_adjoint_hybrid` combines verified binary disk endpoints with bounded recursive memory checkpoints. It is a restricted policy, not exact Revolve. `petsc_field_inverse.hpp` provides a diagonal reaction-coefficient PDE reference for regularized distributed inverse and exact Hessian actions, not a heterogeneous FSI wall model.
+
+For an existing Slurm allocation, run the built integration consumer on the chosen synthetic/refined dual-domain case:
+ 
+    python tools/fsi_action_benchmark.py /path/eonopt_fsi_actions /path/case.yaml \
+      --identity-file /path/fluid.msh --identity-file /path/solid.msh \
+      --solver-revision EXACT_UPSTREAM_SHA --opt-revision EXACT_EONOPT_SHA \
+      --ranks 4 --launcher srun --root /server/new-benchmark
+ 
+Use a qualified activated PETSc/MPI runtime and srun MPI plugin if required. The executable has a bounded derivative layout safety cap; no production multi-node capability is implied. Every additional model dependency must be listed. The run directory is exclusive and retains stdout/stderr and a verified receipt. Linux RSS is the maximum process high-water mark and sum of individual rank high-water marks (not simultaneous aggregate memory). Timing includes primal solve, checkpoint and audit costs. Do not use these small runner measurements as cluster speedup or clinical performance claims.

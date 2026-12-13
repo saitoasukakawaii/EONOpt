@@ -45,7 +45,7 @@ jobs:
             packages: libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+      - run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y ${{ matrix.packages }}
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEONOPT_WITH_${{ matrix.name }}=ON
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
@@ -78,7 +78,7 @@ jobs:
           persist-credentials: false
       - if: matrix.kind == 'cardio'
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y libyaml-cpp-dev libjsoncpp-dev
           cmake -S upstream -B upstream/build -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build upstream/build --target eon-cardio0d --parallel 2
@@ -208,7 +208,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install -y libnlopt-dev libceres-dev libopenturns-dev coinor-libipopt-dev libblas-dev liblapack-dev libpagmo-dev libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libsundials-dev libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
       - run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \

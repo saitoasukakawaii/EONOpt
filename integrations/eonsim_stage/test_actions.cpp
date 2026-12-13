@@ -109,7 +109,7 @@ int main(int argc,char** argv){
         // only in the separate audit path.
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
-        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root,mode!="scaled",regenerate);
+        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root,mode!="scaled",regenerate);report_rank_peak_rss(comm);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';rc=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())rc=1;return rc;
 }

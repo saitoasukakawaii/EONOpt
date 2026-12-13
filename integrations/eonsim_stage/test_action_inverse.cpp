@@ -9,6 +9,7 @@ struct Calibration {
     fs::path root;
     V weight,mask;
     std::array<double,2> lo{85.,.65},hi{165.,1.2};
+    bool regenerate=false;
     std::size_t evaluations=0,gradient_calls=0,recomputed=0;
     PetscInt sensors=0;
     double max_true_residual=0,forward_seconds=0,reverse_seconds=0;
@@ -70,7 +71,7 @@ struct Calibration {
     double evaluate(const std::vector<double>& z,Vec g){
         auto p=physical(z);auto c=config;c.fsi.young=p[0];c.fsi.pressure=p[1];
         auto work=root/("eval-"+std::to_string(++evaluations));
-        auto result=run(comm,mesh,c,work,2,[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){return cost(v,jq,jh);},{0,0,0},g!=nullptr);
+        auto result=run(comm,mesh,c,work,2,[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){return cost(v,jq,jh);},{0,0,0},g!=nullptr,false,{},regenerate);
         gate(result.steps==6,"inverse accepted schedule differs");
         if(g){
             auto raw=gather_parameters(result.gradient.get());
@@ -98,8 +99,8 @@ struct Calibration {
         gate(n==3&&truth>0,"empty held out data");return std::sqrt(err/truth);
     }
 };
-void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root){
-    Calibration inverse{comm,mesh,c,root};inverse.observations();
+void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,bool regenerate){
+    Calibration inverse{comm,mesh,c,root};inverse.regenerate=regenerate;inverse.observations();
     V x;EONSIM_PETSC(VecCreateMPI(comm,PETSC_DECIDE,2,x.put()));auto lower=duplicate(x.get()),upper=duplicate(x.get()),g=duplicate(x.get());
     EONSIM_PETSC(VecSet(upper.get(),1.));
     std::vector<double> start{.19,.82};fill(x.get(),start);
@@ -128,7 +129,8 @@ int main(int argc,char** argv){
         auto c=fixture_config(argv[1],root/"unused.vtu");c.time_integration.scheme=TimeScheme::bdf2;
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
-        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root);
+        bool vessel=argc>3&&std::string(argv[3])=="vessel";
+        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root,vessel);report_rank_peak_rss(comm);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';status=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())status=1;return status;
 }

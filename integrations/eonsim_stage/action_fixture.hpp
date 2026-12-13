@@ -12,6 +12,9 @@
 #include <functional>
 #include <array>
 #include <chrono>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 namespace action_fixture {
 using namespace eonsim;
@@ -134,6 +137,20 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
     r.reverse_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-reverse_start).count();
     gate(r.recomputed==plan.recomputed_steps()&&r.linear.transpose_solves==static_cast<PetscInt>(r.steps),"reverse recomputation accounting");
     return r;
+}
+// Linux getrusage is the process lifetime high-water mark, not a synchronized
+// total memory peak. The max over ranks is useful for per-task allocation.
+inline void report_rank_peak_rss(MPI_Comm comm){
+#if defined(__linux__)
+    struct rusage usage{};int ok=getrusage(RUSAGE_SELF,&usage)==0&&usage.ru_maxrss>=0,all=0;
+    MPI_Allreduce(&ok,&all,1,MPI_INT,MPI_MIN,comm);gate(all,"getrusage failed");
+    unsigned long long local=static_cast<unsigned long long>(usage.ru_maxrss)*1024ULL,max=0,sum=0;
+    MPI_Allreduce(&local,&max,1,MPI_UNSIGNED_LONG_LONG,MPI_MAX,comm);
+    MPI_Allreduce(&local,&sum,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,comm);
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_RSS max_rank_peak_bytes=%llu sum_rank_individual_peak_bytes=%llu source=getrusage_linux\n",max,sum));
+#else
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_RSS unavailable=1\n"));
+#endif
 }
 inline Config fixture_config(const fs::path& case_path,const fs::path& output){
     auto c=read_config(case_path);c.fsi.steps=6;c.fsi.dt=.014;c.fsi.young=126.2;c.fsi.solid_density=1.14;c.fsi.pressure=.87;c.fsi.pressure_time.reset();

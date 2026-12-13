@@ -292,3 +292,7 @@ if(BUILD_TESTING AND EONOPT_WITH_PETSC)
   add_test(NAME field_inverse COMMAND eonopt_field_inverse_tests)
   add_test(NAME field_inverse_mpi2 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_field_inverse_tests> ${MPIEXEC_POSTFLAGS})
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME action_benchmark_receipt COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_action_benchmark.py)
+endif()
