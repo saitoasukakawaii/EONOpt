@@ -64,3 +64,18 @@ Pinned actual executable smoke tests use tools/integration_smoke.py KIND REPO EX
 Ipopt uses a dense objective/constraint Jacobian in physical coordinates transformed to normalized coordinates, finite constraint bounds and limited-memory Hessian. pagmo NSGA-II uses serial callback evaluation and fixed seed, returns nondominated points and actual model-call count. PETSc TAO accepts caller-owned distributed vectors and a collective value/gradient callback; the solver must initialize PETSc and supply correct reduced derivatives. Full-space PDE constraints, adjoint time checkpointing, Sacado/SUNDIALS integration and asynchronous islands are not validated by these first adapters.
 
 The native dual-number AD provider computes one directional pass per parameter. Tangent/adjoint interfaces delegate linear solves to the caller and assume an already converged state. Test gradient consistency with Taylor residuals before using any gradient-based optimizer; no finite difference substitution for an adjoint claim.
+
+### Discrete time-dependent sensitivities
+`eonopt/transient.hpp` implements forward tangent propagation and reverse discrete
+adjoints for an already converged sequence of implicit residuals
+R_k(u_k,u_{k-1},p)=0. The objective is a sum of per-step contributions, including
+the initial state. Supply both current-step linear solves (forward/transpose),
+previous-state Jacobians, parameter Jacobians and objective derivatives.
+Parameter-dependent initial conditions are included. Do not replace an actual
+solver's discrete trajectory with an interpolated continuous adjoint.
+The regression uses a nonsymmetric backward-Euler evolution, a parameter-dependent
+initial condition and terminal plus running costs, checked against central
+differences, the forward tangent, and a second-order Taylor residual.
+This API is a dense derivative contract for small systems, not a distributed
+matrix-free FSI adjoint; checkpoint recomputation and coupled FSI verification
+remain separate acceptance requirements.
