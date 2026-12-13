@@ -143,6 +143,16 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
     auto hw=gauss_newton(f,mesh,c,field,f.w.get(),root/"Hw",energy_w);
     const double symmetry=rel_scalar(dot(f.w.get(),hd.get()),dot(f.d.get(),hw.get()));
     gate(symmetry<1e-6,"per-cell GN symmetry");
+    // Regression for EOPT-90: absolute inner tolerances must not erase
+    // otherwise nonzero small Krylov directions near outer convergence.
+    double scale_error=0.;
+    if(!alpha){
+        auto tiny=duplicate(f.d.get(),true);EONSIM_PETSC(VecScale(tiny.get(),1e-10));
+        double tiny_energy=0.;auto ht=gauss_newton(f,mesh,c,field,tiny.get(),root/"H-tiny",tiny_energy);
+        EONSIM_PETSC(VecScale(ht.get(),1e10));
+        scale_error=norm(hd.get())>0?relative(ht.get(),hd.get()):1.;
+        gate(scale_error<1e-7,"small-direction GN homogeneity");
+    }
     auto gp=run(comm,mesh,c,root/"gradient-plus",2,mismatch,{},true,false,{},true,false,&pf);
     auto gm=run(comm,mesh,c,root/"gradient-minus",2,mismatch,{},true,false,{},true,false,&mf);
     EONSIM_PETSC(VecAXPY(gp.gradient.get(),-1.,gm.gradient.get()));
@@ -150,8 +160,8 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
     const double hessian_error=relative(gp.gradient.get(),hd.get());
     gate(hessian_error<5e-5,"per-cell GN vs independent nonlinear gradient FD");
     int ranks;MPI_Comm_size(comm,&ranks);
-    EONSIM_PETSC(PetscPrintf(comm,"FSI_OWNED_HISTORY scheme=%s ranks=%d cells=%lld controls=%lld transpose_dot=%.17g action_match=%.17g gradient_match=%.17g tangent_error=%.17g gradient_fd=%.17g GN_symmetry=%.17g GN_fd=%.17g curvature=%.17g replay=%.17g stored_entries=%llu regenerated_entries=%llu PASS\n",
-        alpha?"alpha":"bdf2",ranks,(long long)mesh.global_cells,(long long)n,max_dot,max_match,grad_match,tangent_error,fd_error,symmetry,hessian_error,energy_d,
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_OWNED_HISTORY scheme=%s ranks=%d cells=%lld controls=%lld transpose_dot=%.17g action_match=%.17g gradient_match=%.17g tangent_error=%.17g gradient_fd=%.17g GN_symmetry=%.17g GN_fd=%.17g GN_scale=%.17g curvature=%.17g replay=%.17g stored_entries=%llu regenerated_entries=%llu PASS\n",
+        alpha?"alpha":"bdf2",ranks,(long long)mesh.global_cells,(long long)n,max_dot,max_match,grad_match,tangent_error,fd_error,symmetry,hessian_error,scale_error,energy_d,
         regenerated.max_replay_error,stored.max_plan_entries,regenerated.max_plan_entries));
     report_rank_peak_rss(comm);
 }
