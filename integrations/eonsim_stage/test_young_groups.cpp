@@ -45,7 +45,7 @@ void compare_columns(const FsiStageLinearizationView& v,const fs::path& root,boo
 struct Fit{
     MPI_Comm comm;const MeshPartition& mesh;Config truth;fs::path root;
     V weight;int evaluations=0,gradient_evaluations=0;
-    bool train_odd=false;double relative_noise=0.;
+    bool train_odd=false,physical_pc=false;double relative_noise=0.,max_linear_residual=0.;PetscInt max_linear_iterations=0;
     void observations(){
         auto path=root/"observations";fresh_directory(comm,path);
         solve_fsi_history_recomputed_actions(comm,mesh,truth,[&](const FsiStageLinearizationView& v){
@@ -80,7 +80,9 @@ struct Fit{
             if(jq)EONSIM_PETSC(VecCopy(w.get(),jq));if(jh)EONSIM_PETSC(VecSet(jh,0));
             return .5*dot(r.get(),w.get());
         };
-        auto a=run(comm,mesh,c,root/("eval-"+std::to_string(++evaluations)),2,cost,{0,0,0,0,0},gradient!=nullptr,false,{},true);
+        auto a=run(comm,mesh,c,root/("eval-"+std::to_string(++evaluations)),2,cost,{0,0,0,0,0},gradient!=nullptr,false,{},true,physical_pc);
+        max_linear_residual=std::max(max_linear_residual,(double)a.linear.max_relative_residual);
+        max_linear_iterations=std::max(max_linear_iterations,a.linear.max_iterations);
         if(gradient){auto g=gather_parameters(a.gradient.get());fill(gradient,{span*g[3],span*g[4]});++gradient_evaluations;}
         return a.value;
     }
@@ -151,7 +153,8 @@ void optimize(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& r
 struct GaussNewton{
     MPI_Comm comm;const MeshPartition& mesh;Config c;fs::path root;
     double weight=.03,endpoint=.002,prior=1e-6;
-    Vec observation_weight=nullptr;bool train_odd=false;
+    Vec observation_weight=nullptr;bool train_odd=false,physical_pc=false;
+    double max_linear_residual=0.;PetscInt max_linear_iterations=0;
     void targets(){
         auto path=root/"targets";fresh_directory(comm,path);
         solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
@@ -165,8 +168,10 @@ struct GaussNewton{
         solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
             shell_gate(v);const auto& h=*v.history;
             if(!old.get()){old=duplicate(h.before);EONSIM_PETSC(MatCreateVecs(h.residual_parameters,p.put(),nullptr));fill(p.get(),direction);}
-            auto dq=duplicate(v.stage),next=duplicate(h.after);auto k=solver(v);eonopt::PetscTransitionSolveAudit audit;
+            auto dq=duplicate(v.stage),next=duplicate(h.after);eonopt::PetscCoupledSweepPC physics;auto k=solver(v,physical_pc?&physics:nullptr);eonopt::PetscTransitionSolveAudit audit;
             EONSIM_PETSC(eonopt::implicit_transition_tangent(ops(v,k.get()),old.get(),p.get(),dq.get(),next.get(),&audit));
+            max_linear_residual=std::max(max_linear_residual,(double)audit.max_relative_residual);
+            max_linear_iterations=std::max(max_linear_iterations,audit.max_iterations);
             const double active=train_odd&&v.step%2==0?0.:1.;
             auto weighted=duplicate(dq.get(),true);
             if(observation_weight)EONSIM_PETSC(VecPointwiseMult(weighted.get(),dq.get(),observation_weight));
@@ -182,7 +187,9 @@ struct GaussNewton{
             if(jq)EONSIM_PETSC(VecCopy(a.get(),jq));if(jh)EONSIM_PETSC(VecCopy(b.get(),jh));
             return dot(a.get(),v.stage)+dot(b.get(),v.history->after);
         };
-        auto out=run(comm,mesh,c,path/"reverse",2,seeded,direction,true,false,{},true);
+        auto out=run(comm,mesh,c,path/"reverse",2,seeded,direction,true,false,{},true,physical_pc);
+        max_linear_residual=std::max(max_linear_residual,(double)out.linear.max_relative_residual);
+        max_linear_iterations=std::max(max_linear_iterations,out.linear.max_iterations);
         auto g=gather_parameters(out.gradient.get());
         for(std::size_t i=0;i<g.size();++i){g[i]+=prior*direction[i];quadratic+=prior*direction[i]*direction[i];}
         const double q=std::inner_product(g.begin(),g.end(),direction.begin(),0.);
@@ -266,13 +273,13 @@ void laplace(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& ro
 // distributed Newton driver; even steps remain clean independent holdout.
 // Native FSI parameter metadata still replicates TWO group coefficients.
 void noisy_trust(MPI_Comm comm,const MeshPartition& mesh,Config truth,const fs::path& root){
-    Fit fit{comm,mesh,truth,root};fit.train_odd=true;fit.relative_noise=2e-5;fit.observations();
+    Fit fit{comm,mesh,truth,root};fit.train_odd=true;fit.physical_pc=true;fit.relative_noise=2e-5;fit.observations();
     V x;EONSIM_PETSC(VecCreateMPI(comm,PETSC_DECIDE,2,x.put()));
     auto lower=duplicate(x.get()),upper=duplicate(x.get()),g=duplicate(x.get());
     EONSIM_PETSC(VecSet(upper.get(),1.));fill(x.get(),{.48,.42});
     const double initial=fit.evaluate(gather_parameters(x.get()),g.get());
     gate(initial>0,"nonpositive initial noisy FSI objective");
-    std::size_t h_calls=0;
+    std::size_t h_calls=0;double max_h_residual=0.;PetscInt max_h_iterations=0;
     eonopt::PetscTrustFG fg=[&](Vec p,PetscReal* f,Vec gradient)->PetscErrorCode{
         try{*f=fit.evaluate(gather_parameters(p),gradient);return 0;}
         catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
@@ -282,8 +289,9 @@ void noisy_trust(MPI_Comm comm,const MeshPartition& mesh,Config truth,const fs::
         try{
             auto z=gather_parameters(p),direction=gather_parameters(d);
             auto c=truth;for(int i=0;i<2;++i)c.fsi.young_groups[i].value=lo+span*z[i];
-            GaussNewton gn{comm,mesh,c,root};gn.observation_weight=fit.weight.get();gn.train_odd=true;gn.endpoint=0.;gn.prior=0.;
+            GaussNewton gn{comm,mesh,c,root};gn.observation_weight=fit.weight.get();gn.train_odd=true;gn.physical_pc=true;gn.endpoint=0.;gn.prior=0.;
             auto h=gn.apply({0.,0.,0.,span*direction[0],span*direction[1]},root/("newton-hv-"+std::to_string(++h_calls)));
+            max_h_residual=std::max(max_h_residual,gn.max_linear_residual);max_h_iterations=std::max(max_h_iterations,gn.max_linear_iterations);
             fill(result,{span*h[3],span*h[4]});return 0;
         }catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
         catch(...){SETERRQ(comm,PETSC_ERR_LIB,"noisy material Hessian action failed");}
@@ -318,6 +326,8 @@ void noisy_trust(MPI_Comm comm,const MeshPartition& mesh,Config truth,const fs::
     EONSIM_PETSC(PetscPrintf(comm,"FSI_NOISY_GROUP_TRUST cells=%lld controls=2 E0=%.17g E1=%.17g max_error=%.17g heldout=%.17g gradient_fd=%.17g J0=%.17g J=%.17g KKT=%.17g evaluations=%d H_actions=%d accepted=%d rejected=%d stop=%d\n",
         (long long)mesh.global_cells,c.fsi.young_groups[0].value,c.fsi.young_groups[1].value,error,held,fd_error,initial,result.value,result.projected_gradient,
         (int)result.evaluations,(int)result.actions,(int)result.accepted,(int)result.rejected,(int)result.stop));
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_NOISY_GROUP_PHYSICAL_PC max_gradient_residual=%.17g max_hessian_residual=%.17g gradient_max_its=%d hessian_max_its=%d\n",
+        fit.max_linear_residual,max_h_residual,(int)fit.max_linear_iterations,(int)max_h_iterations));
     gate(result.stop==eonopt::PetscTrustStop::stationary&&result.actions==static_cast<PetscInt>(h_calls)&&error<.01&&held<.005&&result.value<initial*1e-4,
         "noisy heterogeneous material Newton acceptance");
 }
