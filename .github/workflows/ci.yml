@@ -34,7 +34,7 @@ jobs:
           - name: OPENTURNS
             packages: libopenturns-dev
           - name: IPOPT
-            packages: coinor-libipopt-dev pkg-config
+            packages: coinor-libipopt-dev libblas-dev liblapack-dev pkg-config
           - name: PAGMO
             packages: libpagmo-dev
           - name: PETSC
