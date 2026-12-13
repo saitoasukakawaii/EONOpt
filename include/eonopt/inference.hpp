@@ -70,6 +70,27 @@ inline std::size_t select_ei(const GaussianProcess& gp,const Matrix& candidates,
     for(std::size_t i=0;i<candidates.size();++i){double v=expected_improvement(gp.predict(candidates[i]),best,exploration);if(v>score){score=v;index=i;}}
     return index;
 }
+struct AdaptiveGPResult { Matrix points; Vector responses; std::size_t best_index, evaluations; };
+// Sequential Bayesian optimization over a finite unit-coordinate candidate
+// set. Every chosen point is evaluated by the supplied model exactly once;
+// no pseudo-observation or surrogate prediction is published as a model value.
+inline AdaptiveGPResult adaptive_gp_search(const ScalarModel& model,const Matrix& initial,
+                                           const Matrix& candidates,const Vector& length,
+                                           std::size_t budget,double variance=1,double noise_variance=1e-8,
+                                           double exploration=0) {
+    ensure(bool(model)&&!initial.empty()&&!length.empty()&&budget>=initial.size(),"invalid adaptive GP setup");
+    AdaptiveGPResult out{{},{},0,0};Matrix pool;
+    for(const auto& x:initial){inference_detail::unit_point(x,length.size());ensure(std::find(out.points.begin(),out.points.end(),x)==out.points.end(),"duplicate initial GP point");out.points.push_back(x);}
+    for(const auto& x:candidates){inference_detail::unit_point(x,length.size());if(std::find(out.points.begin(),out.points.end(),x)==out.points.end()&&std::find(pool.begin(),pool.end(),x)==pool.end())pool.push_back(x);}
+    auto evaluate=[&](const Vector& x){double v=model(x);require_finite({v});out.responses.push_back(v);++out.evaluations;if(v<out.responses[out.best_index])out.best_index=out.responses.size()-1;};
+    for(const auto& x:out.points)evaluate(x);
+    while(out.evaluations<budget&&!pool.empty()){
+        GaussianProcess gp(out.points,out.responses,length,variance,noise_variance);
+        auto i=select_ei(gp,pool,out.responses[out.best_index],exploration);
+        out.points.push_back(pool[i]);pool.erase(pool.begin()+i);evaluate(out.points.back());
+    }
+    return out;
+}
 // Random-walk Metropolis in unit coordinates. The target is a log density
 // with respect to unit-coordinate measure, so callers must include the
 // physical-to-unit Jacobian if their prior is specified in physical space.
@@ -90,6 +111,31 @@ inline Chain metropolis(const ScalarModel& log_density,const Vector& initial,con
         if(k>=burn)out.samples.push_back(x);
     }
     return out;
+}
+struct ChainDiagnostics { Vector split_rhat, approximate_ess; };
+// Classical split R-hat and initial-positive paired autocorrelation ESS.
+// Not rank-normalized or tail ESS: use additional diagnostics for skewed targets.
+inline ChainDiagnostics diagnose_chains(const std::vector<Chain>& chains,std::size_t max_lag=1000) {
+    ensure(chains.size()>=2&&chains.front().samples.size()>=8&&max_lag>0,"at least two sufficiently long chains required");
+    const auto original=chains.front().samples.size(),n=original/2,d=chains.front().samples.front().size(),m=2*chains.size();
+    ensure(d>0,"empty MCMC draw");
+    for(const auto& chain:chains){ensure(chain.samples.size()==original,"unequal chain lengths");for(const auto& x:chain.samples){ensure(x.size()==d,"chain dimension");require_finite(x);}}
+    ChainDiagnostics result{Vector(d),Vector(d)};
+    for(std::size_t j=0;j<d;++j){
+        Matrix values;for(const auto& c:chains)for(std::size_t offset:{std::size_t(0),original-n}){Vector x;for(std::size_t k=0;k<n;++k)x.push_back(c.samples[offset+k][j]);values.push_back(std::move(x));}
+        Vector means(m);double W=0;
+        for(std::size_t i=0;i<m;++i){means[i]=std::accumulate(values[i].begin(),values[i].end(),0.)/n;for(double& x:values[i]){x-=means[i];W+=x*x/(m*(n-1));}}
+        double mean=std::accumulate(means.begin(),means.end(),0.)/m,B=0;for(double x:means)B+=n*(x-mean)*(x-mean)/(m-1);
+        double var=(n-1.)/n*W+B/n;
+        ensure(std::isfinite(var)&&std::isfinite(W),"diagnostic overflow");
+        if(W==0||var<=0){result.split_rhat[j]=std::numeric_limits<double>::infinity();result.approximate_ess[j]=0;continue;}
+        result.split_rhat[j]=std::sqrt(var/W);
+        auto rho=[&](std::size_t lag){double gamma=0;for(const auto& x:values)for(std::size_t k=0;k<n-lag;++k)gamma+=x[k]*x[k+lag]/(m*n);return 1-(W-gamma)/var;};
+        double tau=-1,previous=std::numeric_limits<double>::infinity();
+        for(std::size_t k=0;k+1<n&&k+1<=max_lag;k+=2){double pair=(k==0?1:rho(k))+rho(k+1);if(pair<=0)break;pair=std::min(pair,previous);tau+=2*pair;previous=pair;}
+        result.approximate_ess[j]=m*double(n)/std::max(1.,tau);
+    }
+    return result;
 }
 inline double unit_log_jacobian(const ParameterSpace& space,const Vector& unit) {
     double v=0;for(double d:space.physical_per_unit(unit)){ensure(d>0&&std::isfinite(d),"parameter transform derivative");v+=std::log(d);}return v;

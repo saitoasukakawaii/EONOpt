@@ -90,3 +90,20 @@ independent closed-form optimal source; a directional finite difference tests
 the adjoint gradient before optimization. The same test runs with one and two
 MPI ranks. This is a reduced-space discrete PDE benchmark, not a production FSI
 or full-space PDE optimization test.
+
+### Durable Slurm campaigns (EOPT-16)
+
+    python tools/slurm_campaign.py init /server/campaign --spec spec.json --points points.json --workers 8 --ranks 4
+    python tools/slurm_campaign.py submit /server/campaign
+    python tools/slurm_campaign.py status /server/campaign
+    python tools/slurm_campaign.py retry /server/campaign
+
+The campaign freezes spec, point and declared material identities, records submission intent before sbatch, verifies row responses, and retries only rows with a terminal scheduler state or never-submitted rows. Unknown scheduler status never triggers retry. If the sbatch response was lost, inspect the unique eonopt-<intent> job name and use `reconcile /server/campaign --intent TOKEN --job-id ID` only after the scheduler returns the matching complete array. Stale controller, row and evaluation locks require inspection; do not remove them while any worker or child process is alive. The current controller tests use a mocked scheduler and real local subprocesses, not a real Slurm cluster.
+
+### GP and Bayesian inference
+
+`adaptive_gp_search` evaluates an initial unit-coordinate design and sequentially selects previously unseen candidates by expected improvement. Kernel hyperparameters and finite candidate pool are caller supplied. `metropolis` samples a bounded unit-coordinate posterior; include `unit_log_jacobian` for priors specified with respect to physical-coordinate measure. `diagnose_chains` provides classical split R-hat and approximate initial-positive sequence ESS; these are not rank-normalized R-hat or tail ESS. `identify` returns local weighted-Fisher eigenvalues, eigenvectors and rank; singular or weakly identified parameter combinations must not be interpreted as globally identifiable.
+
+### Asynchronous multiobjective search
+
+`parallel_pareto` creates independent per-island Model instances and shares a bounded nondominated archive under a mutex. The archive is a bounded approximation, not a proof of the global front; discarded points may dominate future points. Thread scheduling affects migrations, so a seed alone does not establish exact reproducibility. Consumers using this header should link Threads::Threads. For expensive external solvers, each model must use an isolated persistent evaluation directory.

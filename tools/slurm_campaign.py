@@ -13,6 +13,15 @@ import time
 import uuid
 from eonopt_run import canonical, digest, file_digest, read_json, write_json, run, numeric
 
+
+def material_identity(spec):
+    # The campaign is tied to the staged files and explicitly declared solver
+    # executables, not just the paths recorded in the specification.
+    files = [Path(p).resolve(strict=True) for p in spec.get("inputs", {}).values()]
+    files += [Path(p).resolve(strict=True) for p in spec.get("identity_files", [])]
+    files += [Path(__file__).resolve(), Path(__file__).with_name("eonopt_run.py").resolve()]
+    return {str(p): file_digest(p) for p in files}
+
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE", "REVOKED"}
 
 @contextmanager
@@ -38,12 +47,13 @@ def initialize(root, spec, points, workers, ranks, walltime):
     frozen = [numeric(p, len(spec["parameters"])) for p in points]
     if len({digest(canonical(p)) for p in frozen}) != len(frozen):
         raise ValueError("duplicate campaign points")
+    material = material_identity(spec)
     root.mkdir(parents=True, exist_ok=False)
     (root / "rows").mkdir()
     write_json(root / "spec.json", spec)
     write_json(root / "points.json", frozen)
     manifest = {"schema": 1, "id": uuid.uuid4().hex, "count": len(frozen), "workers": workers, "ranks": ranks,
-                "walltime": walltime, "spec_sha256": file_digest(root / "spec.json"), "points_sha256": file_digest(root / "points.json"), "submissions": []}
+                "walltime": walltime, "material": material, "spec_sha256": file_digest(root / "spec.json"), "points_sha256": file_digest(root / "points.json"), "submissions": []}
     write_json(root / "manifest.json", manifest)
     return manifest
 
@@ -51,7 +61,10 @@ def load(root):
     m = read_json(root / "manifest.json")
     if m["schema"] != 1 or m["spec_sha256"] != file_digest(root / "spec.json") or m["points_sha256"] != file_digest(root / "points.json"):
         raise RuntimeError("campaign inputs changed")
-    return m, read_json(root / "spec.json"), read_json(root / "points.json")
+    spec = read_json(root / "spec.json")
+    if m["material"] != material_identity(spec):
+        raise RuntimeError("campaign material or controller changed; create a new campaign")
+    return m, spec, read_json(root / "points.json")
 
 def parse_sacct(output, job):
     states = {}
@@ -94,7 +107,10 @@ def status(root, query=subprocess.check_output):
             uncertain = True
             continue
         job = submission["job_id"]
-        text = query(["sacct", "-n", "-P", "-j", job, "--format=JobIDRaw,State,ExitCode"], text=True)
+        command = ["sacct", "-n", "-P", "-j", job, "--format=JobIDRaw,State,ExitCode"]
+        if submission.get("cluster"):
+            command += ["-M", submission["cluster"]]
+        text = query(command, text=True)
         states = parse_sacct(text, job)
         for index in submission["indices"]:
             latest[index] = states.get(index, "UNKNOWN")
@@ -134,9 +150,33 @@ def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.
         output = execute(args, text=True).strip()
         if not re.fullmatch(r"\d+(;[A-Za-z0-9_.-]+)?", output):
             raise RuntimeError("ambiguous sbatch response; reconcile submission intent")
-        entry.update(state="submitted", job_id=output.split(";")[0])
+        fields = output.split(";")
+        entry.update(state="submitted", job_id=fields[0], cluster=fields[1] if len(fields)>1 else None)
         write_json(root / "manifest.json", m)
         return {"submitted": True, "job_id": entry["job_id"], "indices": indices}
+
+def reconcile(root, intent, job_id, query=subprocess.check_output):
+    root = Path(root).resolve()
+    if not re.fullmatch(r"\d+", job_id):
+        raise ValueError("invalid scheduler job ID")
+    with exclusive(root):
+        m, _, _ = load(root)
+        entries = [x for x in m["submissions"] if x["id"] == intent and x["state"] == "intent"]
+        if len(entries) != 1:
+            raise RuntimeError("unknown or already resolved submission intent")
+        entry = entries[0]
+        output = query(["sacct", "-n", "-P", "-j", job_id, "--format=JobIDRaw,JobName%100,State"], text=True)
+        found = set()
+        for line in output.splitlines():
+            fields = line.split("|")
+            match = re.fullmatch(re.escape(job_id) + r"_(\d+)", fields[0]) if fields else None
+            if match and len(fields) >= 3 and fields[1].strip() == "eonopt-" + intent:
+                found.add(int(match[1]))
+        if found != set(entry["indices"]):
+            raise RuntimeError("scheduler array identity incomplete or mismatched")
+        entry.update(state="submitted", job_id=job_id, cluster=None, reconciled=True)
+        write_json(root / "manifest.json", m)
+        return entry
 
 def worker(root, index):
     root = Path(root).resolve()
@@ -144,22 +184,25 @@ def worker(root, index):
     if not 0 <= index < len(points):
         raise ValueError("campaign row out of bounds")
     row = {"index": index, "campaign": m["id"], "point": points[index], "spec_sha256": m["spec_sha256"], "time": time.time()}
-    if row_success(root, index):
-        return read_json(root / "rows" / f"{index}.json")
-    try:
-        receipt = run(spec, points[index], root / "runs")
-    except Exception as e:
-        # Preserve a pre-existing successful row under a duplicate worker.
-        if not row_success(root, index):
+    # Per-row exclusion prevents a duplicate worker from overwriting a success
+    # receipt with a racing failure. Stale row locks require operator inspection.
+    row_dir = root / "rows" / str(index)
+    row_dir.mkdir(exist_ok=True)
+    with exclusive(row_dir):
+        if row_success(root, index):
+            return read_json(root / "rows" / f"{index}.json")
+        try:
+            receipt = run(spec, points[index], root / "runs")
+        except Exception as e:
             write_json(root / "rows" / f"{index}.json", {**row, "status": "failed", "error": str(e)})
-        raise
-    row.update(status="success", receipt=receipt)
-    write_json(root / "rows" / f"{index}.json", row)
-    return row
+            raise
+        row.update(status="success", receipt=receipt)
+        write_json(root / "rows" / f"{index}.json", row)
+        return row
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["init", "submit", "status", "retry", "worker"])
+    p.add_argument("mode", choices=["init", "submit", "status", "retry", "worker", "reconcile"])
     p.add_argument("root", type=Path)
     p.add_argument("--spec", type=Path)
     p.add_argument("--points", type=Path)
@@ -167,6 +210,8 @@ def main():
     p.add_argument("--ranks", type=int, default=1)
     p.add_argument("--walltime", default="01:00:00")
     p.add_argument("--index", type=int)
+    p.add_argument("--intent")
+    p.add_argument("--job-id")
     a = p.parse_args()
     if a.mode == "init":
         if not a.spec or not a.points:
@@ -176,6 +221,10 @@ def main():
         if a.index is None:
             p.error("worker requires index")
         result = worker(a.root, a.index)
+    elif a.mode == "reconcile":
+        if not a.intent or not a.job_id:
+            p.error("reconcile requires intent and job ID")
+        result = reconcile(a.root, a.intent, a.job_id)
     elif a.mode == "status":
         result = status(a.root)
     else:
