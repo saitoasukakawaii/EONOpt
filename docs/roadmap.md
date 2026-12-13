@@ -70,3 +70,7 @@ At ba1a83a, all three platform core jobs passed 19/19 tests including sequential
 ## EOPT-31–40 continuation
 - EOPT-31: narrow actual EONSim kernel consumer, fixed-history partials for inlet pressure, solid Young modulus (three constitutive laws), solid density; state tangent transpose dot test. No assembled global FSI derivative claim. Upstream main pinned at 833b28a.
 - EOPT-32–34: generalized multi-lag discrete tangent/adjoint reference and variable BDF2/first-order generalized-alpha augmented state tests. Full FSI projected assembly, second-order wall/mesh/RCR history and reverse solve remain integration gates.
+
+- EOPT-35: collective fixed-layout PETSc multi-history tangent and adjoint with MatShell-compatible lag/parameter actions, ring of depth+1 state vectors.
+- EOPT-36: bounded-memory recursive offline checkpoint planning/replay. Restricted recursive cost optimization, not exact Revolve; real FSI history/checkpoint adapters still needed.
+- EOPT-37: new transient distributed BDF2 heat/source inverse with 256 controls and 12 steps, true KSP/TAO solves, matrix-free parameter/history operators, tangent/adjoint/FD checks and independent discrete eigenmode optimum. Pending CI; not a full-space or production-scale FSI benchmark.
