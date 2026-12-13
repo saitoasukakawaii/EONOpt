@@ -292,7 +292,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: saitoasukakawaii/EONSim-new
-          ref: 277c7d8b429c0bf9f9254a88e637a08e9c98c100
+          ref: 379e317da0fbb03cd98c92979e18ed6e4fc45199
           path: stage-upstream
           persist-credentials: false
       - name: Actual projected FSI stage tangent and adjoint

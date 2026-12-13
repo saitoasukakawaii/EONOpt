@@ -23,15 +23,19 @@ double audit_actions(const FsiStageLinearizationView& v,const fs::path& root,boo
         ++index;
     }return maximum;
 }
-void audit_block_pc(const FsiStageLinearizationView& v){
+void audit_block_pc(const FsiStageLinearizationView& v,bool schur=false){
     // Structure first, combined fluid velocity/pressure (including port
     // rows) next, mesh last. Only lower blocks retained. In particular the
     // transpose reverses this order and uses each transposed lower block.
     auto fluid=v.layout.fields.at("velocity");const auto& pressure=v.layout.fields.at("pressure");
     fluid.insert(fluid.end(),pressure.begin(),pressure.end());std::sort(fluid.begin(),fluid.end());
     std::vector<std::vector<PetscInt>> groups{v.layout.fields.at("structure"),fluid,v.layout.fields.at("mesh")};
+    if(schur)groups={v.layout.fields.at("structure"),v.layout.fields.at("velocity"),pressure,v.layout.fields.at("mesh")};
     for(auto& g:groups)std::sort(g.begin(),g.end());
-    eonopt::PetscLowerBlockPC block;EONSIM_PETSC(block.initialize(v.state_preconditioner,groups));
+    // Pressure Schur diagonal surrogate. This is not the exact fluid inverse.
+    std::vector<eonopt::BlockSchurCorrection> corrections;
+    if(schur)corrections.push_back({2,1});
+    eonopt::PetscLowerBlockPC block;EONSIM_PETSC(block.initialize(v.state_preconditioner,groups,MATSOLVERMUMPS,corrections));
     MPI_Comm comm=PetscObjectComm((PetscObject)v.stage);K k;
     EONSIM_PETSC(KSPCreate(comm,k.put()));EONSIM_PETSC(KSPSetOperators(k.get(),v.state_action,v.state_preconditioner));
     EONSIM_PETSC(KSPSetType(k.get(),KSPGMRES));EONSIM_PETSC(KSPSetPCSide(k.get(),PC_RIGHT));EONSIM_PETSC(KSPSetNormType(k.get(),KSP_NORM_UNPRECONDITIONED));
@@ -49,10 +53,10 @@ void audit_block_pc(const FsiStageLinearizationView& v){
     EONSIM_PETSC(MatMultTranspose(v.state_action,y.get(),rhs.get()));EONSIM_PETSC(eonopt::implicit_detail::solve(k.get(),rhs.get(),solution.get(),true,&stats));
     double transpose=relative(solution.get(),y.get());
     gate(forward<2e-5&&transpose<2e-5,"block PC manufactured solution mismatch");
-    EONSIM_PETSC(PetscPrintf(comm,"FSI_LOWER_BLOCK_PC transpose_dot=%.17g forward_error=%.17g transpose_error=%.17g max_true_residual=%.17g max_ksp_iterations=%d PASS\n",
-        e,forward,transpose,(double)stats.max_relative_residual,(int)stats.max_iterations));
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_LOWER_BLOCK_PC schur=%d transpose_dot=%.17g forward_error=%.17g transpose_error=%.17g max_true_residual=%.17g max_ksp_iterations=%d PASS\n",
+        (int)schur,e,forward,transpose,(double)stats.max_relative_residual,(int)stats.max_iterations));
 }
-void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,bool compare){
+void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,bool compare,bool regenerate){
     auto cost=[](const FsiStageLinearizationView& v,Vec jq,Vec jh){
         double q=.02+.003*v.step,h=.002;
         if(jq){EONSIM_PETSC(VecCopy(v.stage,jq));EONSIM_PETSC(VecScale(jq,q));}
@@ -65,20 +69,21 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
         solve_fsi_history_linearized(comm,mesh,c,[&](const FsiStageLinearizationView& v){audit_actions(v,reference,true);reference_value+=cost(v,nullptr,nullptr);});
     }
     std::vector<double> dp{8.,-.13,.07};if(!c.fsi.domains.rcr_outlets.empty())dp.insert(dp.end(),{.15,-.2,.03});
-    double error=0;auto result=run(comm,mesh,c,root/"base",2,cost,dp,true,true,[&](const FsiStageLinearizationView& v){error=std::max(error,audit_actions(v,reference,false));if(compare&&v.step==1)audit_block_pc(v);});
+    double error=0;auto result=run(comm,mesh,c,root/"base",2,cost,dp,true,true,[&](const FsiStageLinearizationView& v){error=std::max(error,audit_actions(v,reference,false));if(compare&&v.step==1){audit_block_pc(v);if(regenerate)audit_block_pc(v,true);}},regenerate);
     if(compare)gate(error<2e-10&&std::abs(result.value-reference_value)<1e-9*std::max(1.,std::abs(reference_value)),"local vs assembled history operator/trajectory");
+    if(regenerate)gate(result.max_plan_entries==0,"regenerated history retained numerical entries");
     auto g=gather_parameters(result.gradient.get());double adj=std::inner_product(g.begin(),g.end(),dp.begin(),0.);
     gate(std::abs(adj-result.tangent)<1e-8*std::max(1.,std::abs(adj)),"action tangent/adjoint mismatch");
     auto evaluate=[&](double e,const char* name){
         auto q=c;q.fsi.young+=e*dp[0];q.fsi.solid_density+=e*dp[1];q.fsi.pressure+=e*dp[2];
         if(dp.size()>3){auto& port=q.fsi.domains.rcr_outlets.front();port.proximal_resistance+=e*dp[3];port.distal_resistance+=e*dp[4];port.compliance+=e*dp[5];}
-        return run(comm,mesh,q,root/name,2,cost,dp,false).value;
+        return run(comm,mesh,q,root/name,2,cost,dp,false,false,{},regenerate).value;
     };
     double eps=1e-4,fd=(evaluate(eps,"plus")-evaluate(-eps,"minus"))/(2*eps);
     double fd_error=std::abs(adj-fd)/std::max(1e-9,std::abs(fd));gate(fd_error<3e-5,"local action full nonlinear gradient FD mismatch");
     int ranks;MPI_Comm_size(comm,&ranks);
-    EONSIM_PETSC(PetscPrintf(comm,"FSI_ACTION_AUDIT ranks=%d cells=%lld steps=%d matrix_error=%.17g adjoint=%.17g fd=%.17g gradient_relative=%.17g replay_error=%.17g recomputed=%d peak_live_derivative_steps=1 plan_entries=%llu plan_bytes=%llu forward_seconds=%.17g reverse_seconds=%.17g max_true_residual=%.17g max_tolerance_ratio=%.17g max_ksp_iterations=%d PASS\n",
-        ranks,(long long)mesh.global_cells,(int)result.steps,error,adj,fd,fd_error,result.max_replay_error,(int)result.recomputed,
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_ACTION_AUDIT regenerated=%d ranks=%d cells=%lld steps=%d matrix_error=%.17g adjoint=%.17g fd=%.17g gradient_relative=%.17g replay_error=%.17g recomputed=%d peak_live_derivative_steps=1 plan_entries=%llu plan_bytes=%llu forward_seconds=%.17g reverse_seconds=%.17g max_true_residual=%.17g max_tolerance_ratio=%.17g max_ksp_iterations=%d PASS\n",
+        (int)regenerate,ranks,(long long)mesh.global_cells,(int)result.steps,error,adj,fd,fd_error,result.max_replay_error,(int)result.recomputed,
         result.max_plan_entries,result.max_plan_bytes,result.forward_seconds,result.reverse_seconds,(double)result.linear.max_relative_residual,
         (double)result.linear.max_tolerance_ratio,(int)result.linear.max_iterations));
 }
@@ -88,7 +93,7 @@ int main(int argc,char** argv){
     int rc=0;
     try{
         gate(argc>=4,"case, fresh work directory, mode required");MPI_Comm comm=PETSC_COMM_WORLD;
-        fs::path root=argv[2];std::string mode=argv[3];fresh_directory(comm,root);
+        fs::path root=argv[2];std::string mode=argv[3];bool regenerate=argc>4&&std::string(argv[4])=="regenerate";fresh_directory(comm,root);
         auto c=fixture_config(argv[1],root/"unused.vtu");
         if(mode=="nonmatching")c.time_integration.scheme=TimeScheme::backward_euler;
         else{
@@ -104,7 +109,7 @@ int main(int argc,char** argv){
         // only in the separate audit path.
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
-        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root,mode!="scaled");
+        auto mesh=partition(comm,c,root);verify(comm,mesh,c,root,mode!="scaled",regenerate);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';rc=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())rc=1;return rc;
 }

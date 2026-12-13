@@ -11,12 +11,35 @@ namespace eonopt {
 /** Fixed lower-triangular block preconditioner of an assembled reference P.
  * Blocks are a disjoint complete partition of the owned global rows, in
  * the caller's order. Only the diagonal and lower submatrices are extracted.
- * Diagonal blocks use fixed direct factors; the transpose is the exact
+ * Optional diagonal Schur corrections use the original P and a diagonal
+ * eliminated-block inverse. Diagonal blocks use fixed direct factors; the transpose is the exact
  * transpose of this approximate inverse, not another forward sweep.
  * Collective initialization/apply, real double PETSc, not thread-safe.
  * The owning object must outlive the attached PCSHELL/KSP.
  */
+struct BlockSchurCorrection {int target,eliminate;};
 class PetscLowerBlockPC {
+    struct MatWork {Mat m=nullptr;~MatWork(){if(m)MatDestroy(&m);}};
+    struct VecWork {Vec v=nullptr;~VecWork(){if(v)VecDestroy(&v);}};
+    // Diagonal Schur surrogate S_t=P_tt-P_te diag(P_ee)^-1 P_et.
+    // Extract from the original P, not a previously modified diagonal.
+    PetscErrorCode schur(Mat p,int target,int eliminate){
+        PetscFunctionBeginUser;
+        MatWork e,g,d,product;VecWork inv,absolute;
+        auto a=blocks_[target]->rows,b=blocks_[eliminate]->rows;
+        PetscCall(MatCreateSubMatrix(p,b,b,MAT_INITIAL_MATRIX,&e.m));
+        PetscCall(MatCreateSubMatrix(p,b,a,MAT_INITIAL_MATRIX,&g.m));
+        PetscCall(MatCreateSubMatrix(p,a,b,MAT_INITIAL_MATRIX,&d.m));
+        PetscCall(MatCreateVecs(e.m,&inv.v,nullptr));PetscCall(MatGetDiagonal(e.m,inv.v));
+        PetscCall(VecDuplicate(inv.v,&absolute.v));PetscCall(VecCopy(inv.v,absolute.v));PetscCall(VecAbs(absolute.v));
+        PetscReal lo=0,hi=0;PetscCall(VecMin(absolute.v,nullptr,&lo));PetscCall(VecMax(absolute.v,nullptr,&hi));
+        PetscCheck(!PetscIsInfOrNanReal(lo)&&!PetscIsInfOrNanReal(hi)&&hi>0&&lo>1e-14*hi,comm_,PETSC_ERR_ARG_WRONG,"Unsafe eliminated-block diagonal");
+        PetscCall(VecReciprocal(inv.v));PetscCall(MatDiagonalScale(g.m,inv.v,nullptr));
+        PetscCall(MatMatMult(d.m,g.m,MAT_INITIAL_MATRIX,PETSC_DEFAULT,&product.m));
+        auto s=at(target,target);PetscCall(MatSetOption(s,MAT_NEW_NONZERO_ALLOCATION_ERR,PETSC_FALSE));
+        PetscCall(MatAXPY(s,-1.,product.m,DIFFERENT_NONZERO_PATTERN));
+        PetscFunctionReturn(0);
+    }
     struct Block {
         IS rows=nullptr,to=nullptr;
         Vec solution=nullptr,rhs=nullptr,work=nullptr;
@@ -68,7 +91,8 @@ public:
         blocks_.clear();for(auto& m:lower_)if(m)MatDestroy(&m);if(layout_)VecDestroy(&layout_);
     }
     PetscErrorCode initialize(Mat p,const std::vector<std::vector<PetscInt>>& owned_rows,
-                              MatSolverType factor=MATSOLVERMUMPS){
+                              MatSolverType factor=MATSOLVERMUMPS,
+                              const std::vector<BlockSchurCorrection>& corrections={}){
         static_assert(std::is_same<PetscScalar,double>::value,"block PC requires real double PETSc");
         PetscFunctionBeginUser;
         PetscCheck(p,PETSC_COMM_SELF,PETSC_ERR_ARG_NULL,"Missing block preconditioner matrix");
@@ -96,6 +120,17 @@ public:
         }catch(...){valid=0;}
         PetscCallMPI(MPI_Allreduce(&valid,&global,1,MPI_INT,MPI_MIN,comm_));
         PetscCheck(global,comm_,PETSC_ERR_ARG_WRONG,"Owned block rows must partition the square P without duplicates");
+        // Verify that all ranks will execute the same extraction sequence.
+        int corrections_n=corrections.size()<=32?static_cast<int>(corrections.size()):-1,cl=0,ch=0;
+        PetscCallMPI(MPI_Allreduce(&corrections_n,&cl,1,MPI_INT,MPI_MIN,comm_));
+        PetscCallMPI(MPI_Allreduce(&corrections_n,&ch,1,MPI_INT,MPI_MAX,comm_));
+        PetscCheck(cl>=0&&cl==ch,comm_,PETSC_ERR_ARG_WRONG,"Schur correction count differs");
+        for(auto c:corrections){
+            int pair[2]{c.target,c.eliminate},low[2],high[2];
+            PetscCallMPI(MPI_Allreduce(pair,low,2,MPI_INT,MPI_MIN,comm_));PetscCallMPI(MPI_Allreduce(pair,high,2,MPI_INT,MPI_MAX,comm_));
+            PetscCheck(low[0]==high[0]&&low[1]==high[1]&&c.target>=0&&c.eliminate>=0&&c.target<count&&c.eliminate<count&&c.target!=c.eliminate,
+                comm_,PETSC_ERR_ARG_WRONG,"Invalid or inconsistent Schur correction");
+        }
         PetscCall(MatCreateVecs(p,&layout_,nullptr));
         for(int i=0;i<count;++i){
             auto& b=*blocks_[i];PetscInt local=static_cast<PetscInt>(owned_rows[i].size()),size=0;
@@ -105,6 +140,7 @@ public:
         }
         for(int i=0;i<count;++i)for(int j=0;j<=i;++j)
             PetscCall(MatCreateSubMatrix(p,blocks_[i]->rows,blocks_[j]->rows,MAT_INITIAL_MATRIX,&lower_[static_cast<std::size_t>(i)*count+j]));
+        for(auto c:corrections)PetscCall(schur(p,c.target,c.eliminate));
         for(int i=0;i<count;++i){
             auto& b=*blocks_[i];auto d=at(i,i);PetscInt begin,end;
             PetscCall(MatCreateVecs(d,&b.solution,&b.rhs));PetscCall(VecDuplicate(b.rhs,&b.work));

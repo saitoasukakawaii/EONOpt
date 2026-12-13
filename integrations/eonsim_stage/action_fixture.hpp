@@ -79,13 +79,14 @@ struct Result {
 };
 inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,
         std::size_t stride,const Objective& cost,const std::vector<double>& dp,bool gradient,bool tangent=false,
-        const std::function<void(const FsiStageLinearizationView&)>& audit={}){
+        const std::function<void(const FsiStageLinearizationView&)>& audit={},bool regenerate=false){
     fresh_directory(comm,root);
     Result r;V prior,direction_p,carry;
     c.checkpoint=gradient?root/"native":fs::path{};c.fsi.checkpoint_interval=static_cast<int>(stride);
     const auto start=std::chrono::steady_clock::now();
-    solve_fsi_history_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
-        shell_gate(v);gate(v.step==static_cast<int>(r.steps+1)&&v.attempt==1,"changed accepted step schedule");
+    auto solve=regenerate?solve_fsi_history_recomputed_actions:solve_fsi_history_actions;
+    solve(comm,mesh,c,[&](const FsiStageLinearizationView& v){
+        shell_gate(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected history storage backend");gate(v.step==static_cast<int>(r.steps+1)&&v.attempt==1,"changed accepted step schedule");
         ++r.steps;r.value+=cost(v,nullptr,nullptr);
         if(audit)audit(v);
         unsigned long long entries=v.history->local_entries,bytes=v.history->local_plan_bytes,total[2]{},local[2]{entries,bytes};
@@ -104,7 +105,7 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
                 cost(v,jq.get(),jh.get());r.tangent+=dot(jq.get(),dq.get())+dot(jh.get(),next.get());prior=std::move(next);
             }
         }
-    });
+    },20000);
     r.forward_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
     gate(r.steps>0&&std::isfinite(r.value),"empty/nonfinite FSI objective");
     if(!gradient)return r;
@@ -115,8 +116,8 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
         auto task=plan.task(i);Config variant=c;variant.checkpoint.clear();variant.stop_after=static_cast<int>(task.target_step);
         variant.restart=task.checkpoint_step?generation(c.checkpoint,static_cast<int>(task.checkpoint_step)):fs::path{};
         std::size_t seen=task.checkpoint_step;bool consumed=false;
-        solve_fsi_history_actions(comm,mesh,variant,[&](const FsiStageLinearizationView& v){
-            shell_gate(v);gate(static_cast<std::size_t>(v.step)==++seen&&seen<=task.target_step&&v.attempt==1,"native replay schedule mismatch");
+        solve(comm,mesh,variant,[&](const FsiStageLinearizationView& v){
+            shell_gate(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected replay storage backend");gate(static_cast<std::size_t>(v.step)==++seen&&seen<=task.target_step&&v.attempt==1,"native replay schedule mismatch");
             ++r.recomputed;
             auto q=read(v.stage,root/("q-"+std::to_string(v.step)+".vec")),h=read(v.history->after,root/("h-"+std::to_string(v.step)+".vec"));
             double error=std::max(relative(v.stage,q.get()),relative(v.history->after,h.get()));
@@ -127,7 +128,7 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
                 EONSIM_PETSC(eonopt::implicit_transition_reverse(ops(v,k.get()),jq.get(),jh.get(),jp.get(),carry.get(),old.get(),r.gradient.get(),&r.linear));
                 carry=std::move(old);consumed=true;
             }
-        });
+        },20000);
         gate(consumed&&seen==task.target_step,"reverse target not consumed");
     }
     r.reverse_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-reverse_start).count();
