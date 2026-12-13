@@ -37,6 +37,10 @@ jobs:
             packages: coinor-libipopt-dev libblas-dev liblapack-dev pkg-config
           - name: PAGMO
             packages: libpagmo-dev
+          - name: SACADO
+            packages: libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libopenmpi-dev
+          - name: SUNDIALS
+            packages: libsundials-dev
           - name: PETSC
             packages: libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
     steps:
