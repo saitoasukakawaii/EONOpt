@@ -1,5 +1,6 @@
 #include "action_fixture.hpp"
 #include <eonopt/laplace.hpp>
+#include <eonopt/petsc_trust_newton.hpp>
 #include <eonopt/hpc_backends.hpp>
 #include <limits>
 using namespace action_fixture;
@@ -44,6 +45,7 @@ void compare_columns(const FsiStageLinearizationView& v,const fs::path& root,boo
 struct Fit{
     MPI_Comm comm;const MeshPartition& mesh;Config truth;fs::path root;
     V weight;int evaluations=0,gradient_evaluations=0;
+    bool train_odd=false;double relative_noise=0.;
     void observations(){
         auto path=root/"observations";fresh_directory(comm,path);
         solve_fsi_history_recomputed_actions(comm,mesh,truth,[&](const FsiStageLinearizationView& v){
@@ -60,12 +62,18 @@ struct Fit{
                 }
                 EONSIM_PETSC(VecRestoreArray(weight.get(),&w));
             }
-            save(v.stage,path/("q-"+std::to_string(v.step)+".vec"));
+            if(train_odd&&v.step%2!=0&&relative_noise>0.){
+                auto noisy=duplicate(v.stage,true);PetscInt begin,end;PetscScalar* values;
+                EONSIM_PETSC(VecGetOwnershipRange(noisy.get(),&begin,&end));EONSIM_PETSC(VecGetArray(noisy.get(),&values));
+                for(PetscInt i=begin;i<end;++i)values[i-begin]*=1.+relative_noise*std::sin(.71*double(i)+.39*double(v.step));
+                EONSIM_PETSC(VecRestoreArray(noisy.get(),&values));save(noisy.get(),path/("q-"+std::to_string(v.step)+".vec"));
+            }else save(v.stage,path/("q-"+std::to_string(v.step)+".vec"));
         });
     }
     double evaluate(const std::vector<double>& z,Vec gradient){
         auto c=truth;c.fsi.young_groups[0].value=lo+span*z[0];c.fsi.young_groups[1].value=lo+span*z[1];
         auto cost=[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){
+            if(train_odd&&v.step%2==0){if(jq)EONSIM_PETSC(VecSet(jq,0.));if(jh)EONSIM_PETSC(VecSet(jh,0.));return 0.;}
             auto target=read(v.stage,root/"observations"/("q-"+std::to_string(v.step)+".vec"));
             auto r=duplicate(v.stage),w=duplicate(v.stage);
             EONSIM_PETSC(VecWAXPY(r.get(),-1.,target.get(),v.stage));EONSIM_PETSC(VecPointwiseMult(w.get(),weight.get(),r.get()));
@@ -143,6 +151,7 @@ void optimize(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& r
 struct GaussNewton{
     MPI_Comm comm;const MeshPartition& mesh;Config c;fs::path root;
     double weight=.03,endpoint=.002,prior=1e-6;
+    Vec observation_weight=nullptr;bool train_odd=false;
     void targets(){
         auto path=root/"targets";fresh_directory(comm,path);
         solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
@@ -158,9 +167,14 @@ struct GaussNewton{
             if(!old.get()){old=duplicate(h.before);EONSIM_PETSC(MatCreateVecs(h.residual_parameters,p.put(),nullptr));fill(p.get(),direction);}
             auto dq=duplicate(v.stage),next=duplicate(h.after);auto k=solver(v);eonopt::PetscTransitionSolveAudit audit;
             EONSIM_PETSC(eonopt::implicit_transition_tangent(ops(v,k.get()),old.get(),p.get(),dq.get(),next.get(),&audit));
-            quadratic+=weight*dot(dq.get(),dq.get())+endpoint*dot(next.get(),next.get());
-            EONSIM_PETSC(VecScale(dq.get(),weight));save(dq.get(),seed/("q-"+std::to_string(v.step)+".vec"));
-            auto jh=duplicate(next.get(),true);EONSIM_PETSC(VecScale(jh.get(),endpoint));save(jh.get(),seed/("h-"+std::to_string(v.step)+".vec"));
+            const double active=train_odd&&v.step%2==0?0.:1.;
+            auto weighted=duplicate(dq.get(),true);
+            if(observation_weight)EONSIM_PETSC(VecPointwiseMult(weighted.get(),dq.get(),observation_weight));
+            else EONSIM_PETSC(VecScale(weighted.get(),weight));
+            EONSIM_PETSC(VecScale(weighted.get(),active));
+            quadratic+=dot(dq.get(),weighted.get())+active*endpoint*dot(next.get(),next.get());
+            save(weighted.get(),seed/("q-"+std::to_string(v.step)+".vec"));
+            auto jh=duplicate(next.get(),true);EONSIM_PETSC(VecScale(jh.get(),active*endpoint));save(jh.get(),seed/("h-"+std::to_string(v.step)+".vec"));
             old=std::move(next);
         });
         auto seeded=[&](const FsiStageLinearizationView& v,Vec jq,Vec jh){
@@ -248,6 +262,66 @@ void laplace(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& ro
         out.variance,expected,err,out.solve.residual_norm,(int)out.solve.iterations,(int)out.solve.actions,(int)before));
 }
 
+// New, distinct refined material-group inverse: noisy odd steps train the
+// distributed Newton driver; even steps remain clean independent holdout.
+// Native FSI parameter metadata still replicates TWO group coefficients.
+void noisy_trust(MPI_Comm comm,const MeshPartition& mesh,Config truth,const fs::path& root){
+    Fit fit{comm,mesh,truth,root};fit.train_odd=true;fit.relative_noise=2e-5;fit.observations();
+    V x;EONSIM_PETSC(VecCreateMPI(comm,PETSC_DECIDE,2,x.put()));
+    auto lower=duplicate(x.get()),upper=duplicate(x.get()),g=duplicate(x.get());
+    EONSIM_PETSC(VecSet(upper.get(),1.));fill(x.get(),{.48,.42});
+    const double initial=fit.evaluate(gather_parameters(x.get()),g.get());
+    gate(initial>0,"nonpositive initial noisy FSI objective");
+    std::size_t h_calls=0;
+    eonopt::PetscTrustFG fg=[&](Vec p,PetscReal* f,Vec gradient)->PetscErrorCode{
+        try{*f=fit.evaluate(gather_parameters(p),gradient);return 0;}
+        catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
+        catch(...){SETERRQ(comm,PETSC_ERR_LIB,"noisy material FG failed");}
+    };
+    eonopt::PetscTrustAction hv=[&](Vec p,Vec d,Vec result)->PetscErrorCode{
+        try{
+            auto z=gather_parameters(p),direction=gather_parameters(d);
+            auto c=truth;for(int i=0;i<2;++i)c.fsi.young_groups[i].value=lo+span*z[i];
+            GaussNewton gn{comm,mesh,c,root};gn.observation_weight=fit.weight.get();gn.train_odd=true;gn.endpoint=0.;gn.prior=0.;
+            auto h=gn.apply({0.,0.,0.,span*direction[0],span*direction[1]},root/("newton-hv-"+std::to_string(++h_calls)));
+            fill(result,{span*h[3],span*h[4]});return 0;
+        }catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
+        catch(...){SETERRQ(comm,PETSC_ERR_LIB,"noisy material Hessian action failed");}
+    };
+    // Independent first directional objective check at the initial point:
+    // validates new training mask and noisy observation weighting.
+    const auto start=gather_parameters(x.get()),gradient=gather_parameters(g.get());
+    const std::vector<double> d{.3,-.7};auto plus=start,minus=start;const double eps=1e-4;
+    for(int i=0;i<2;++i){plus[i]+=eps*d[i];minus[i]-=eps*d[i];}
+    const double fd=(fit.evaluate(plus,nullptr)-fit.evaluate(minus,nullptr))/(2*eps);
+    const double slope=std::inner_product(gradient.begin(),gradient.end(),d.begin(),0.);
+    const double fd_error=std::abs(fd-slope)/std::max({1e-12,std::abs(fd),std::abs(slope)});
+    gate(fd_error<5e-5,"noisy heterogeneous directional gradient");
+    eonopt::PetscTrustOptions options;options.initial_radius=.5;options.gradient_tolerance=1e-10;
+    options.cg_relative_tolerance=1e-8;options.max_cg_iterations=2;options.max_iterations=30;options.max_evaluations=31;options.max_actions=150;
+    eonopt::PetscTrustResult result;
+    EONSIM_PETSC(eonopt::distributed_trust_newton(x.get(),lower.get(),upper.get(),fg,hv,&result,options));
+    const auto z=gather_parameters(x.get());auto c=truth;
+    for(int i=0;i<2;++i)c.fsi.young_groups[i].value=lo+span*z[i];
+    double error=0.;for(int i=0;i<2;++i)error=std::max(error,std::abs(c.fsi.young_groups[i].value-truth.fsi.young_groups[i].value)/truth.fsi.young_groups[i].value);
+    double numerator=0.,denominator=0.;int held_steps=0;
+    solve_fsi_history_recomputed_actions(comm,mesh,c,[&](const FsiStageLinearizationView& v){
+        if(v.step%2!=0)return;
+        auto target=read(v.stage,root/"observations"/("q-"+std::to_string(v.step)+".vec"));
+        auto diff=duplicate(v.stage),weighted=duplicate(v.stage);
+        EONSIM_PETSC(VecPointwiseMult(weighted.get(),target.get(),fit.weight.get()));denominator+=dot(target.get(),weighted.get());
+        EONSIM_PETSC(VecWAXPY(diff.get(),-1.,target.get(),v.stage));
+        EONSIM_PETSC(VecPointwiseMult(weighted.get(),diff.get(),fit.weight.get()));numerator+=dot(diff.get(),weighted.get());++held_steps;
+    });
+    gate(held_steps==2&&denominator>0&&numerator>=0,"invalid holdout trajectory");
+    const double held=std::sqrt(numerator/denominator);
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_NOISY_GROUP_TRUST cells=%lld controls=2 E0=%.17g E1=%.17g max_error=%.17g heldout=%.17g gradient_fd=%.17g J0=%.17g J=%.17g KKT=%.17g evaluations=%d H_actions=%d accepted=%d rejected=%d stop=%d\n",
+        (long long)mesh.global_cells,c.fsi.young_groups[0].value,c.fsi.young_groups[1].value,error,held,fd_error,initial,result.value,result.projected_gradient,
+        (int)result.evaluations,(int)result.actions,(int)result.accepted,(int)result.rejected,(int)result.stop));
+    gate(result.stop==eonopt::PetscTrustStop::stationary&&result.actions==static_cast<PetscInt>(h_calls)&&error<.01&&held<.005&&result.value<initial*1e-4,
+        "noisy heterogeneous material Newton acceptance");
+}
+
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;
@@ -260,7 +334,11 @@ int main(int argc,char** argv){
         // group metadata, identical for all ranks. Production field input needs
         // a partition-native distributed material mapping.
         auto global=read_fsi_domains(c.mesh,c.fsi.domains);basis(c,global);auto mesh=partition(comm,c,root);
-        if(std::string(argv[3])=="hessian"||std::string(argv[3])=="laplace"){
+        if(std::string(argv[3])=="noisy-trust"){
+            EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
+            EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
+            noisy_trust(comm,mesh,c,root);
+        }else if(std::string(argv[3])=="hessian"||std::string(argv[3])=="laplace"){
             c.fsi.young_groups[0].value=112.6;c.fsi.young_groups[1].value=153.4;
             EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
             if(std::string(argv[3])=="laplace")laplace(comm,mesh,c,root);
