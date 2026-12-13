@@ -48,3 +48,28 @@ The resource profile is frozen in the campaign manifest; the existing submission
 `integrations/multiscale_inverse` links the native 0D, 1D and EONSim external-pressure FSI adapters from explicitly pinned revisions and the exact matching overlays in EONCardioCoupling. The independent material-adjoint development line is tested separately, never patched with an incompatible external-window overlay. The synthetic passive ring uses three bounded factors for 0D resistance, 1D modulus and scalar 3D modulus. Each evaluation starts from its own initial state. Four macro windows return nine observations each (three SI junction pressures, four signed inward port volumes, two storage changes), with domain and junction mass and FSI pressure-work gates. Candidate-local scratch checkpoints are deleted only after the evaluation and its observation receipt are complete; the raw response and ledger are retained on the execution host.
 
 The CI fixture `tools/native_multiscale_inverse.py` generates synthetic targets, fits one pressure head, predicts another held-out head, and requires parameter error, data objective reduction and posterior inverse residual gates. It is a partitioned three-domain forward calibration, not a monolithic coupled adjoint, patient-specific model, literature reproduction or a production multi-node inverse. Current-head native execution and aggregate CI are required before release.
+
+## Installation and reusable derivative provider
+
+`cmake --install build --prefix <prefix>` installs the standard-library
+Python workbench in `<prefix>/share/eonopt/tools` (or the configured
+`CMAKE_INSTALL_DATADIR`). Disable via `-DEONOPT_INSTALL_PYTHON_TOOLS=OFF`.
+Python 3.10+ and the explicitly configured solver executables are required;
+installation does not install native external solvers or a Slurm cluster.
+Invoke the installed sibling scripts with Python; relocation does not require
+the source tree or PYTHONPATH.
+
+`calibration.calibrate` also accepts a trusted Python callable
+`jacobian(physical_parameters, accepted_residual)` returning one
+physical-coordinate column per control. Supply a separate positive
+`jacobian_budget`; the ordinary residual budget remains independent.
+The provider must count its underlying evaluations. Internal parameter scaling,
+actual objective reduction and projected-gradient checks are unchanged.
+`replay_sensitivity.columns_from_replay` builds this reduced observation
+Jacobian from a caller-supplied fixed-pressure trajectory evaluator. The
+native test driver `tools/native_interface_optimizer.py` uses it for a complete
+three-domain Gauss–Newton fit with independent terminal full-coupled FD
+stationarity and posterior audits. It uses numerical partials, not a
+full-field coupled adjoint. It may require more evaluations than direct FD
+for three controls; no speedup is claimed. The general JSON CLI remains
+a full-trajectory FD method by default.
