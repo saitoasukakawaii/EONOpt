@@ -431,9 +431,16 @@ int main(int argc,char** argv){
     try{
         gate(argc>=4,"case, fresh directory and scheme required");auto comm=PETSC_COMM_WORLD;
         fs::path root=argv[2];fresh_directory(comm,root);
-        const std::string mode=argv[3];bool alpha=mode=="alpha";gate(alpha||mode=="bdf2"||mode=="inverse-cell"||mode=="inverse-basis"||mode=="posterior","unknown material history scheme");
+        const std::string mode=argv[3];bool alpha=mode=="alpha";gate(alpha||mode=="bdf2"||mode=="inverse-cell"||mode=="inverse-basis"||mode=="posterior"||mode=="tensor-bdf2","unknown material history scheme");
         auto c=fixture_config(argv[1],root/"unused.vtu");c.fsi.steps=4;c.fsi.solid_law=SolidLaw::neo_hookean;
         c.time_integration.scheme=alpha?TimeScheme::generalized_alpha:TimeScheme::bdf2;c.time_integration.rho_infinity=.5;
+        // New compatibility gate after merging MOPT: the reference ALE
+        // diffusion is frozen, while material E is differentiated.
+        if(mode=="tensor-bdf2"){
+            c.fsi.mesh_elasticity_poisson.reset();
+            c.fsi.mesh_diffusion_power=.5;
+            c.fsi.mesh_diffusion_tensor=Space3::Tensor<double>{{2.,.2,0.,.2,1.3,.1,0.,.1,.8}};
+        }
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_matrix_free","true"));
         EONSIM_PETSC(PetscOptionsSetValue(nullptr,"-fsi_reduced_pc","true"));
         auto mesh=partition(comm,c,root);
