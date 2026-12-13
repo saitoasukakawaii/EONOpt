@@ -98,3 +98,7 @@ target_compile_definitions(eonopt_fsi_physical_pc PRIVATE EONOPT_HAS_PETSC=1)
 target_link_libraries(eonopt_fsi_physical_pc PRIVATE EONSim::core)
 add_test(NAME fsi_physical_pc_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_physical_pc> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/physical-pc-mpi2" ${MPIEXEC_POSTFLAGS})
 set_tests_properties(fsi_physical_pc_mpi2 PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 300)
+
+# New scaled, noisy heterogeneous group calibration with independent held-out steps.
+add_test(NAME fsi_young_groups_noisy_trust_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_young_groups> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/young-groups-noisy-trust" noisy-trust ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_young_groups_noisy_trust_mpi2 PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 900)
