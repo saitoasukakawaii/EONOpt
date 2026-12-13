@@ -92,14 +92,26 @@ struct Result {
 };
 inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,
         std::size_t stride,const Objective& cost,const std::vector<double>& dp,bool gradient,bool tangent=false,
-        const std::function<void(const FsiStageLinearizationView&)>& audit={},bool regenerate=false,bool physical_pc=false){
+        const std::function<void(const FsiStageLinearizationView&)>& audit={},bool regenerate=false,bool physical_pc=false,
+        const std::vector<OwnedYoungCell>* owned_field=nullptr,Vec distributed_direction=nullptr){
+    gate(!owned_field||(!tangent||distributed_direction),"owned material tangent requires distributed direction");
+    gate(!distributed_direction||owned_field,"distributed direction requires owned material field");
     fresh_directory(comm,root);
     Result r;V prior,direction_p,carry;
     c.checkpoint=gradient?root/"native":fs::path{};c.fsi.checkpoint_interval=static_cast<int>(stride);
     const auto start=std::chrono::steady_clock::now();
-    auto solve=regenerate?solve_fsi_history_recomputed_actions:solve_fsi_history_actions;
+    std::vector<std::int64_t> ids;
+    if(owned_field)for(const auto& cell:mesh.cells)if(cell.physical_tag==c.fsi.domains.solid_region)ids.push_back(cell.global_id);
+    auto check_parameter_layout=[&](const FsiStageLinearizationView& v){
+        gate(v.history->owned_young_parameters==(owned_field!=nullptr),"unexpected parameter mode");
+        if(owned_field)gate(v.history->local_parameter_cell_ids==ids&&v.history->parameter_names.empty(),"owned material parameter ordering changed");
+    };
+    const auto solve=[&](MPI_Comm m,const MeshPartition& partition,const Config& conf,const FsiStageObserver& observer,PetscInt cap){
+        if(owned_field)return solve_fsi_owned_young_history_actions(m,partition,conf,*owned_field,observer,regenerate,cap);
+        return (regenerate?solve_fsi_history_recomputed_actions:solve_fsi_history_actions)(m,partition,conf,observer,cap);
+    };
     solve(comm,mesh,c,[&](const FsiStageLinearizationView& v){
-        shell_gate(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected history storage backend");gate(v.step==static_cast<int>(r.steps+1)&&v.attempt==1,"changed accepted step schedule");
+        shell_gate(v);check_parameter_layout(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected history storage backend");gate(v.step==static_cast<int>(r.steps+1)&&v.attempt==1,"changed accepted step schedule");
         ++r.steps;r.value+=cost(v,nullptr,nullptr);
         if(audit)audit(v);
         unsigned long long entries=v.history->local_entries,bytes=v.history->local_plan_bytes,total[2]{},local[2]{entries,bytes};
@@ -110,7 +122,16 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
             if(!r.gradient.get()){
                 EONSIM_PETSC(MatCreateVecs(v.history->residual_parameters,r.gradient.put(),nullptr));EONSIM_PETSC(VecSet(r.gradient.get(),0));
                 carry=duplicate(v.history->after);prior=duplicate(v.history->before);
-                direction_p=duplicate(r.gradient.get());fill(direction_p.get(),dp);
+                direction_p=duplicate(r.gradient.get());
+                if(owned_field){
+                    if(distributed_direction){
+                        PetscInt n,lo,hi,m,l,h;
+                        EONSIM_PETSC(VecGetSize(direction_p.get(),&n));EONSIM_PETSC(VecGetOwnershipRange(direction_p.get(),&lo,&hi));
+                        EONSIM_PETSC(VecGetSize(distributed_direction,&m));EONSIM_PETSC(VecGetOwnershipRange(distributed_direction,&l,&h));
+                        gate(n==m&&lo==l&&hi==h,"distributed material direction layout");
+                        EONSIM_PETSC(VecCopy(distributed_direction,direction_p.get()));
+                    }
+                }else fill(direction_p.get(),dp);
             }
             if(tangent){
                 auto dq=duplicate(v.stage),next=duplicate(v.history->after),jq=duplicate(v.stage),jh=duplicate(v.history->after);
@@ -130,7 +151,7 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
         variant.restart=task.checkpoint_step?generation(c.checkpoint,static_cast<int>(task.checkpoint_step)):fs::path{};
         std::size_t seen=task.checkpoint_step;bool consumed=false;
         solve(comm,mesh,variant,[&](const FsiStageLinearizationView& v){
-            shell_gate(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected replay storage backend");gate(static_cast<std::size_t>(v.step)==++seen&&seen<=task.target_step&&v.attempt==1,"native replay schedule mismatch");
+            shell_gate(v);check_parameter_layout(v);gate(v.history->regenerated_actions==regenerate&&(!regenerate||v.history->local_entries==0),"unexpected replay storage backend");gate(static_cast<std::size_t>(v.step)==++seen&&seen<=task.target_step&&v.attempt==1,"native replay schedule mismatch");
             ++r.recomputed;
             auto q=read(v.stage,root/("q-"+std::to_string(v.step)+".vec")),h=read(v.history->after,root/("h-"+std::to_string(v.step)+".vec"));
             double error=std::max(relative(v.stage,q.get()),relative(v.history->after,h.get()));
