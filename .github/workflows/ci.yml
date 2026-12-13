@@ -21,6 +21,10 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 2
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install and relocate the Python inverse workbench
+        run: |
+          cmake --install build --config Release --prefix install
+          python tests/test_installed_workbench.py install/share/eonopt/tools
   optional-backends:
     runs-on: ubuntu-24.04
     strategy:
@@ -298,7 +302,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: saitoasukakawaii/EONSim-new
-          ref: c1d63a2f03416e4b2ef7e145b18cbac305cead33
+          ref: 3da50a325dc53c61726163151743464ac3741856
           path: stage-upstream
           persist-credentials: false
       - name: Actual projected FSI stage tangent and adjoint
@@ -499,6 +503,7 @@ jobs:
               raise SystemExit("parameter recovery is not a strict independent stationarity pass")
           PY
           python3 tools/native_interface_adjoint.py joint-build/evidence
+          python3 tools/native_interface_optimizer.py joint-build/evidence
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -508,6 +513,7 @@ jobs:
             joint-build/evidence/*.json
             joint-build/evidence/inverse/*.json
             joint-build/evidence/inverse/*.html
+            joint-build/evidence/interface-optimizer/*.json
             joint-build/evidence/**/request.json
             joint-build/evidence/**/receipt.json
             joint-build/evidence/**/success.json
