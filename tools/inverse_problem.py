@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 from calibration import calibrate, solve, dot
 from eonopt_run import read_json, write_json, run, numeric, file_digest, request, canonical, digest
-from slurm_campaign import exclusive
+from slurm_campaign import exclusive, initialize
 
 
 def check(ok, message):
@@ -202,10 +202,28 @@ def main():
         q = sub.add_parser(mode); q.add_argument("problem", type=Path)
         if mode == "run": q.add_argument("--root", type=Path, required=True)
     q = sub.add_parser("view");q.add_argument("report",type=Path);q.add_argument("html",type=Path)
+    q = sub.add_parser("campaign-init", help="prepare a preplanned Slurm evaluation campaign, without submission")
+    q.add_argument("problem",type=Path);q.add_argument("experiment");q.add_argument("points",type=Path)
+    q.add_argument("--root",type=Path,required=True);q.add_argument("--workers",type=int,default=1)
+    q.add_argument("--ranks",type=int,required=True);q.add_argument("--nodes",type=int,required=True)
+    q.add_argument("--tasks-per-node",type=int,required=True);q.add_argument("--walltime",default="01:00:00")
+    q.add_argument("--memory-mb",type=int);q.add_argument("--partition")
     a = p.parse_args()
     if a.mode == "view":
         render_report(read_json(a.report), a.html);return
     problem = load_problem(a.problem)
+    if a.mode == "campaign-init":
+        matches = [e for e in problem["experiments"] if e["name"] == a.experiment]
+        check(len(matches) == 1, "unknown experiment")
+        points = read_json(a.points)
+        check(isinstance(points,list) and points, "nonempty campaign points required")
+        for point in points:
+            x=numeric(point,len(problem["names"]))
+            check(all(l<=v<=u for l,v,u in zip(problem["lower"],x,problem["upper"])), "campaign point outside parameter bounds")
+        resource={"nodes":a.nodes,"tasks_per_node":a.tasks_per_node,
+                  "memory_mb":a.memory_mb,"partition":a.partition}
+        manifest=initialize(a.root,matches[0]["spec"],points,a.workers,a.ranks,a.walltime,resource)
+        print(json.dumps(manifest,allow_nan=False));return
     if a.mode == "validate":
         print(json.dumps({"parameters": problem["names"], "experiments": [e["name"] for e in problem["experiments"]]}));return
     report = execute(problem, a.root)
