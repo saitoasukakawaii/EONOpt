@@ -1,5 +1,6 @@
 #include "action_fixture.hpp"
 #include "owned_material_bridge.hpp"
+#include <eonopt/petsc_material_identity.hpp>
 #include <limits>
 using namespace action_fixture;
 namespace {
@@ -127,6 +128,34 @@ void benchmark(MPI_Comm comm,const MeshPartition& mesh,Config c){
         ranks,(long long)mesh.global_cells,sum,max,max*(unsigned long long)sizeof(OwnedYoungCell),setup,slowest,result.velocity));
     report_rank_peak_rss(comm);
 }
+
+// Actual two-rank export and four-rank restore are separate CTest processes.
+// This restores material coefficients only, not native accepted time history.
+void export_field(MPI_Comm comm,const MeshPartition& mesh,const Config& c,const fs::path& root){
+    std::vector<eonopt::StableMaterialValue> records;
+    for(const auto& e:local_field(mesh,c))records.push_back({e.cell_id,e.young});
+    int rank,size,ok=1;MPI_Comm_rank(comm,&rank);MPI_Comm_size(comm,&size);
+    gate(size==2,"expected two source ranks");
+    try{eonopt::write_material_shard(root/("rank-"+std::to_string(rank)+".txt"),records);}catch(...){ok=0;}
+    EONSIM_PETSC(eonopt::material_id_detail::agree(comm,ok,"actual FSI material shard write"));
+}
+void restore_field(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& source){
+    auto expected=local_field(mesh,c);std::vector<std::int64_t> ids;
+    for(const auto& e:expected)ids.push_back(e.cell_id);
+    std::vector<double> values;EONSIM_PETSC(eonopt::restore_material_shards(comm,source,2,ids,values));
+    std::vector<OwnedYoungCell> restored;int ok=values.size()==expected.size();
+    if(ok)for(std::size_t i=0;i<ids.size();++i){if(values[i]!=expected[i].young)ok=0;restored.push_back({ids[i],values[i]});}
+    EONSIM_PETSC(eonopt::material_id_detail::agree(comm,ok,"repartitioned material differs by stable ID"));
+    configure_action(true,true);
+    auto reference=solve_fsi_with_owned_young(comm,mesh,c,expected);
+    auto result=solve_fsi_with_owned_young(comm,mesh,c,restored);
+    const double error=compare(comm,result,reference);gate(error<1e-12,"repartitioned material primal mismatch");
+    int ranks;MPI_Comm_size(comm,&ranks);gate(ranks==4,"expected four restored ranks");
+    unsigned long long local=ids.size(),global;MPI_Allreduce(&local,&global,1,MPI_UNSIGNED_LONG_LONG,MPI_SUM,comm);
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_MATERIAL_REPARTITION old_ranks=2 new_ranks=4 cells=%lld controls=%llu field_error=%.17g PASS\n",
+        (long long)mesh.global_cells,global,error));
+}
+
 }
 int main(int argc,char** argv){
     if(PetscInitialize(&argc,&argv,nullptr,nullptr))return 1;int rc=0;
@@ -138,6 +167,8 @@ int main(int argc,char** argv){
         auto mesh=partition(comm,c,root);
         if(std::string(argv[3])=="verify")verify(comm,mesh,c,root);
         else if(std::string(argv[3])=="benchmark")benchmark(comm,mesh,c);
+        else if(std::string(argv[3])=="export")export_field(comm,mesh,c,root);
+        else if(std::string(argv[3])=="restore"){gate(argc>=5,"source material shard directory required");restore_field(comm,mesh,c,argv[4]);}
         else gate(false,"unknown owned material fixture mode");
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';rc=1;MPI_Abort(PETSC_COMM_WORLD,1);}
     if(PetscFinalize())rc=1;return rc;
