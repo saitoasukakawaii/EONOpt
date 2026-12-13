@@ -18,3 +18,15 @@ Optional CMake switches: EONOPT_WITH_NLOPT, EONOPT_WITH_CERES, EONOPT_WITH_OPENT
 See [execution contracts](docs/execution.md) and [acceptance ledger](docs/roadmap.md). Source existence does not imply third-party or physical-solver validation. The project does not yet have an owner-selected license.
 
 Keep large solver results on the compute server. Reuse previously accepted solver benchmarks when inputs, code and environment are unchanged.
+
+## Advanced modules (EOPT-16–25)
+
+- `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.
+- `petsc_sensitivity.hpp`: matrix-free distributed directional tangent and transpose adjoint operators.
+- `checkpoint.hpp`: deterministic segment checkpoint/recompute discrete adjoint.
+- `parallel_pareto.hpp`: asynchronous local thread islands with independent model instances.
+- Optional `EONOPT_WITH_SACADO`, `EONOPT_WITH_SUNDIALS` (SUNDIALS 6.x CVODES forward sensitivities).
+- `tools/slurm_campaign.py`: durable scheduler submission/status/retry ledger. Unknown outcomes block duplicate submission; do not automatically steal locks.
+- `tools/dakota_smoke.py` and `tools/fsi_inverse.py`: actual executable integration benchmarks.
+
+See the [acceptance ledger](docs/roadmap.md) for explicit limitations. Real Slurm access and production-scale coupled FSI adjoint verification require an appropriate compute environment.

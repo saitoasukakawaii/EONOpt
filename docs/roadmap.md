@@ -35,3 +35,21 @@ Outstanding before production acceptance: actual installed third-party builds, D
 - Commit d3be895 uses the pinned MPI launcher and an explicit allowlist for runtime variables; run 49104758012 passed the EONSim integration job (151050709971), as well as both other integrations, Ubuntu/Windows core and six optional backend jobs. See https://github.com/saitoasukakawaii/EONOpt/actions/runs/49104758012 .
 - The macos-14 image was retired on 2026-11-02: https://blog.github.com/changelog/2026-10-01-github-actions-macos-14-runner-image-retirement/ . Migrate to macos-15 rather than mark a cancelled job as passing.
 - New commits require their own current CI evidence. Do not use the previous successful job to claim the new Poisson control or macOS tests passed.
+
+## EOPT-16–25 implementation and evidence ledger
+
+| ID | Scope | Status at source submission |
+|---|---|---|
+| 16 | Durable Slurm campaign intents, sacct status, verified receipts and safe retry | Mock scheduler regression; real Slurm cluster/recovery remains unverified |
+| 17 | Dakota actual 6.22 fork multidimensional study | Executable CI added; await result; not a substitute for sensitivity/optimizer qualification |
+| 18 | PETSc distributed MatShell tangent/transpose adjoint actions | 1/2 rank regression passed at 1116936 |
+| 19 | Deterministic segment checkpoint replay | Reference in-memory implementation, replay divergence rejection and independent FD; production disk/MPI FSI checkpoints pending |
+| 20 | Optional Sacado vector AD and SUNDIALS 6 CVODES forward sensitivity | Real dependency CI added; await result; no CVODES/IDAS adjoint claim |
+| 21 | Fixed-hyperparameter GP, latent variance, expected improvement | Analytic regression passed at e57f16a; fitting/acquisition optimizer not implemented |
+| 22 | Gaussian likelihood and bounded random-walk Metropolis | Gaussian posterior moments regression passed at e57f16a; multichain diagnostics and advanced samplers pending |
+| 23 | Asynchronous thread islands with shared bounded Pareto archive | Cross-platform regression at 0d5ef75; not a pagmo island implementation or MPI scheduler |
+| 24 | Weighted Fisher information and eigenspace/rank diagnostics | Full/rank-deficient tests passed at e57f16a; local diagnostic only |
+| 25 | Actual pinned EONSim elastic FSI synthetic single-material parameter inverse | New physical solver CI added; await numerical evidence; not patient data or production multivariate FSI |
+
+The pinned EOPT-01–15 baseline d5af052 passed all 12 CI jobs in run 49105043947.
+Do not relabel interface-only or mocked scheduler tests as production acceptance.

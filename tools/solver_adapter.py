@@ -56,6 +56,21 @@ def metrics_from_text(text, names):
     return values
 
 
+def metrics_from_fsi_step(text, names, step):
+    if type(step) is not int or step < 1:
+        raise ValueError("invalid FSI step")
+    if "status=success" not in text.splitlines() or "status=failed" in text.splitlines():
+        raise RuntimeError("EONSim success receipt absent")
+    rows = []
+    for line in text.splitlines():
+        match = re.match(r"^fsi_step=(\d+)\s", line)
+        if match:
+            rows.append((int(match[1]), line))
+    if [k for k, _ in rows] != list(range(1, step + 1)):
+        raise RuntimeError("FSI accepted step sequence differs from declared experiment")
+    return metrics_from_text(rows[-1][1] + "\nstatus=success\n", names)
+
+
 def evaluate(spec, params):
     kind, exe = spec["kind"], spec["executable"]
     if kind not in ("cardio", "mesh", "sim") or not isinstance(exe, str):
@@ -79,7 +94,11 @@ def evaluate(spec, params):
         args = spec.get("launcher", []) + [exe, "-case", "case.yaml", "-output", "solution.vtu"] + spec.get("extra_args", [])
         with Path("solver_stdout.log").open("w", encoding="utf-8") as f:
             subprocess.run(args, stdout=f, check=True)
-        values = metrics_from_text(Path("solver_stdout.log").read_text(), spec["metrics"])
+        output = Path("solver_stdout.log").read_text()
+        if "fsi_step" in spec:
+            values = metrics_from_fsi_step(output, spec["metrics"], spec["fsi_step"])
+        else:
+            values = metrics_from_text(output, spec["metrics"])
     if not values or any(type(x) not in (float, int) or not math.isfinite(x) for x in values):
         raise ValueError("nonfinite or nonnumeric metric")
     Path("responses.json").write_text(json.dumps({"responses": values}, allow_nan=False), encoding="utf-8")

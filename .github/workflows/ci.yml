@@ -113,6 +113,7 @@ jobs:
             cmake --build build --target eonsim --parallel 2
           )
           python3 tools/integration_smoke.py sim upstream upstream/build/eonsim ${{ matrix.sha }} --root runs
+          python3 tools/fsi_inverse.py upstream upstream/build/eonsim ${{ matrix.sha }} --root runs/fsi
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -124,4 +125,37 @@ jobs:
             runs/**/stderr.log
             runs/**/solver_stdout.log
             runs/**/responses.json
+            runs/**/inverse_report.json
+            runs/**/progress.json
+          if-no-files-found: warn
+
+  dakota-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run official Dakota 6.22.0 RHEL8 CLI in compatible container
+        run: |
+          mkdir -p dakota-install dakota-evidence
+          curl --fail --location --retry 3 --max-time 300 https://github.com/snl-dakota/dakota/releases/download/v6.22.0/dakota-6.22.0-public-rhel8.Linux.x86_64-cli.tar.gz -o dakota.tar.gz
+          sha256sum dakota.tar.gz | tee dakota-evidence/archive.sha256
+          tar xzf dakota.tar.gz -C dakota-install
+          exe=$(find dakota-install -type f -path '*/bin/dakota' -print -quit)
+          test -n "$exe"
+          docker run --rm -v "$PWD:/work" -w /work rockylinux:8 bash -ec '
+            dnf -y install python3.11 libgfortran libgomp libnsl
+            exe="$1"
+            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib"
+            python3.11 tools/dakota_smoke.py "$exe" --root dakota-evidence/run
+          ' bash "$exe"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dakota-runtime-evidence
+          path: |
+            dakota-evidence/archive.sha256
+            dakota-evidence/run/dakota.log
+            dakota-evidence/run/table.dat
+            dakota-evidence/run/report.json
+            dakota-evidence/run/runs/**/receipt.json
           if-no-files-found: warn
