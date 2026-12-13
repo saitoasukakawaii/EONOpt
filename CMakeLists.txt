@@ -372,3 +372,7 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME audit_inverse COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_audit_inverse.py)
   add_test(NAME closure_contracts COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_closure_contracts.py)
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME interface_adjoint COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_interface_adjoint.py)
+endif()
