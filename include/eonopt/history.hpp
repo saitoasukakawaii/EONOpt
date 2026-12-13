@@ -66,4 +66,14 @@ inline AlphaRateMap alpha_rate_map(double h,double alpha_m,double gamma){
     double a=1/(gamma*h),b=-(1-gamma)/gamma;
     return {a,-a,b,alpha_m*a,-alpha_m*a,1-alpha_m+alpha_m*b};
 }
+// New-time-weight generalized-alpha wall map. Input order d_n,v_n,a_n,v_f;
+// outputs d_f,d_(n+1),v_(n+1),a_(n+1),a_m. Coefficients are
+// fixed for an accepted step; time-schedule derivatives are not included.
+inline Matrix alpha_wall_jacobian(double h,double am,double af,double gamma,double beta){
+    require_finite({h,am,af,gamma,beta});ensure(h>0&&am>0&&af>0&&gamma>0&&beta>0,"invalid wall alpha coefficients");
+    const double dv=h*(af-beta/gamma),da=af*h*h*(.5-beta/gamma),sv=beta*h/gamma;
+    return {{1,dv,da,sv},{1,dv/af,da/af,sv/af},{0,1-1/af,0,1/af},
+        {0,-1/(af*gamma*h),-(1-gamma)/gamma,1/(af*gamma*h)},
+        {0,-am/(af*gamma*h),1-am/gamma,am/(af*gamma*h)}};
+}
 }
