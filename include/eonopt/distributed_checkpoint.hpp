@@ -24,5 +24,18 @@ PetscErrorCode replay_distributed_adjoint(const std::filesystem::path& directory
         Vec initial_objective_state,Vec initial_objective_parameter,DistributedAdvance advance,
         DistributedLinearize linearize,void* context,Vec gradient,DistributedReplayStats* stats,
         PetscReal replay_tolerance=1e-11);
+// Disk boundaries plus a bounded recursive in-memory checkpoint schedule per
+// segment. No full segment tape; the already published disk endpoint is
+// checked at the first reverse visit of each segment. This optimizes within
+// the existing restricted recursive policy, not the full Revolve algorithm.
+struct HybridReplayStats {
+    std::size_t recomputed_steps=0,reverse_steps=0,peak_extra_memory_checkpoints=0;
+    PetscInt disk_checkpoints=0,disk_reads=0;
+};
+PetscErrorCode replay_distributed_adjoint_hybrid(const std::filesystem::path& directory,const std::string& identity,
+        Vec state_layout,Vec parameter_layout,PetscInt steps,PetscInt disk_stride,PetscInt memory_budget,
+        Mat initial_parameter_jacobian,Vec initial_objective_state,Vec initial_objective_parameter,
+        DistributedAdvance advance,DistributedLinearize linearize,void* context,Vec gradient,HybridReplayStats* stats,
+        PetscReal replay_tolerance=1e-11);
 }
 #endif

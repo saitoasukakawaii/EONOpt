@@ -49,6 +49,13 @@ PetscErrorCode verify(){
     eonopt::DistributedReplayStats stats;
     PetscCall(eonopt::replay_distributed_adjoint(path,identity,initial,p,steps,stride,c.S0,ju,jp,advance,linearize,&c,gradient,&stats));
     PetscCheck(stats.recomputed_steps==steps&&stats.peak_segment_states==stride+1&&stats.disk_checkpoints==4,PETSC_COMM_WORLD,PETSC_ERR_PLIB,"checkpoint counts");
+    PetscCall(VecCopy(gradient,trial));eonopt::HybridReplayStats hybrid;
+    PetscCall(eonopt::replay_distributed_adjoint_hybrid(path,identity,initial,p,steps,stride,1,c.S0,ju,jp,advance,linearize,&c,gradient,&hybrid));
+    PetscCall(VecAXPY(trial,-1,gradient));PetscReal hybrid_error;PetscCall(VecNorm(trial,NORM_INFINITY,&hybrid_error));
+    PetscCheck(hybrid_error<1e-12&&hybrid.reverse_steps==steps&&hybrid.peak_extra_memory_checkpoints<=1&&hybrid.disk_reads==6&&hybrid.recomputed_steps<=18,
+        PETSC_COMM_WORLD,PETSC_ERR_PLIB,"Hybrid replay differs from full segment tape");
+    PetscCall(PetscPrintf(PETSC_COMM_WORLD,"HYBRID_REPLAY recomputed=%d peak_extra=%d disk_reads=%d gradient_error=%g PASS\n",
+        (int)hybrid.recomputed_steps,(int)hybrid.peak_extra_memory_checkpoints,(int)hybrid.disk_reads,(double)hybrid_error));
     PetscScalar slope;PetscCall(VecDot(gradient,direction,&slope));PetscReal plus,minus;const double eps=1e-5;
     PetscCall(VecWAXPY(trial,eps,direction,p));PetscCall(cost(c,trial,a,b,&plus));PetscCall(VecWAXPY(trial,-eps,direction,p));PetscCall(cost(c,trial,a,b,&minus));
     PetscReal err=std::abs((plus-minus)/(2*eps)-PetscRealPart(slope));
@@ -60,6 +67,9 @@ PetscErrorCode verify(){
     PetscCallMPI(MPI_Barrier(PETSC_COMM_WORLD));PetscCall(PetscPushErrorHandler(PetscReturnErrorHandler,nullptr));
     auto corrupt=eonopt::replay_distributed_adjoint(path,identity,initial,p,steps,stride,c.S0,ju,jp,advance,linearize,&c,gradient,&stats);
     PetscCall(PetscPopErrorHandler());PetscCheck(corrupt!=0,PETSC_COMM_WORLD,PETSC_ERR_PLIB,"corrupt checkpoint accepted");
+    PetscCall(PetscPushErrorHandler(PetscReturnErrorHandler,nullptr));
+    auto corrupt_hybrid=eonopt::replay_distributed_adjoint_hybrid(path,identity,initial,p,steps,stride,1,c.S0,ju,jp,advance,linearize,&c,gradient,&hybrid);
+    PetscCall(PetscPopErrorHandler());PetscCheck(corrupt_hybrid!=0,PETSC_COMM_WORLD,PETSC_ERR_PLIB,"hybrid corrupted checkpoint accepted");
     PetscCallMPI(MPI_Barrier(PETSC_COMM_WORLD));if(rank==0)std::filesystem::remove_all(path);
     PetscCall(PetscPrintf(PETSC_COMM_WORLD,"Distributed disk checkpoint/adjoint: gradient error=%g, identity/corruption rejected\n",(double)err));PetscFunctionReturn(0);
 }

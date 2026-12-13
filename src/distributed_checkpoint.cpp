@@ -1,4 +1,6 @@
 #include "eonopt/distributed_checkpoint.hpp"
+#include "eonopt/checkpoint_plan.hpp"
+#include "eonopt/petsc_implicit_history.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -117,6 +119,81 @@ PetscErrorCode replay_distributed_adjoint(const fs::path& dir,const std::string&
         }
     }
     PetscCall(VecAXPY(carry.v,1,ju0));PetscCall(MatMultTranspose(s0,carry.v,rpT.v));PetscCall(VecAXPY(gradient,1,rpT.v));PetscCall(finite_vector(gradient));
+    *stats=out;PetscFunctionReturn(0);
+}
+PetscErrorCode replay_distributed_adjoint_hybrid(const fs::path& dir,const std::string& id,Vec state,Vec parameter,
+        PetscInt steps,PetscInt stride,PetscInt budget,Mat s0,Vec ju0,Vec jp0,DistributedAdvance advance,
+        DistributedLinearize linearize,void* ctx,Vec gradient,HybridReplayStats* stats,PetscReal tolerance){
+    PetscFunctionBeginUser;PetscCall(arguments(state,id,steps,stride));MPI_Comm comm=PetscObjectComm((PetscObject)state);
+    PetscCheck(parameter&&s0&&ju0&&jp0&&gradient&&stats&&advance&&linearize&&gradient!=jp0&&gradient!=parameter&&
+        stride<=1024&&budget>=0&&budget<=64&&std::isfinite(tolerance)&&tolerance>=0,comm,PETSC_ERR_ARG_WRONG,"Invalid hybrid replay setup");
+    PetscInt controls[3]{steps,stride,budget},low[3],high[3];PetscCallMPI(MPI_Allreduce(controls,low,3,MPIU_INT,MPI_MIN,comm));
+    PetscCallMPI(MPI_Allreduce(controls,high,3,MPIU_INT,MPI_MAX,comm));
+    PetscCheck(std::equal(low,low+3,high),comm,PETSC_ERR_ARG_WRONG,"Hybrid checkpoint schedule differs by rank");
+    PetscInt size;PetscCall(VecGetSize(state,&size));PetscCall(root_check(comm,[&]{return read_text(dir/"manifest.txt")==manifest(id,steps,stride,size);},"Checkpoint identity, layout or schedule differs"));
+    const auto times=schedule(steps,stride);HybridReplayStats out{};out.disk_checkpoints=static_cast<PetscInt>(times.size());
+    VecOwner carry,ju,jp,lambda,rpT,end,diff,start;
+    for(auto* v:{&carry,&ju,&lambda,&end,&diff,&start})PetscCall(VecDuplicate(state,&v->v));
+    PetscCall(VecDuplicate(parameter,&jp.v));PetscCall(VecDuplicate(parameter,&rpT.v));PetscCall(VecSet(carry.v,0));PetscCall(VecCopy(jp0,gradient));
+    std::size_t expected=static_cast<std::size_t>(steps),planned=0;
+    auto next=[&](PetscInt k,Vec x,Vec y)->PetscErrorCode{
+        PetscFunctionBeginUser;PetscCall(advance(k,x,y,ctx));PetscCall(finite_vector(y));++out.recomputed_steps;PetscFunctionReturn(0);
+    };
+    auto reverse=[&](PetscInt k,Vec before,Vec after)->PetscErrorCode{
+        PetscFunctionBeginUser;
+        PetscCheck(expected==static_cast<std::size_t>(k),comm,PETSC_ERR_PLIB,"Hybrid reverse order differs");
+        --expected;++out.reverse_steps;
+        KSP A=nullptr;Mat B=nullptr,Rp=nullptr;PetscCall(VecSet(ju.v,0));PetscCall(VecSet(jp.v,0));
+        PetscCall(linearize(k,before,after,&A,&B,&Rp,ju.v,jp.v,ctx));
+        PetscCheck(A&&B&&Rp,comm,PETSC_ERR_ARG_NULL,"Missing hybrid linearization");
+        PetscCall(VecAXPY(ju.v,1,carry.v));PetscCall(implicit_detail::solve(A,ju.v,lambda.v,true,nullptr));
+        PetscCall(finite_vector(lambda.v));PetscCall(MatMultTranspose(Rp,lambda.v,rpT.v));PetscCall(VecAXPY(gradient,1,jp.v));PetscCall(VecAXPY(gradient,-1,rpT.v));
+        PetscCall(MatMultTranspose(B,lambda.v,carry.v));PetscCall(VecScale(carry.v,-1.));PetscCall(finite_vector(carry.v));PetscFunctionReturn(0);
+    };
+    for(std::size_t segment=times.size()-1;segment>0;--segment){
+        const PetscInt lo=times[segment-1],hi=times[segment];
+        PetscCall(restore(dir,lo,start.v));PetscCall(restore(dir,hi,end.v));out.disk_reads+=2;
+        CheckpointPlan plan;int ok=1,all=0;
+        try{plan=plan_checkpoints(static_cast<std::size_t>(hi-lo),static_cast<std::size_t>(budget));}catch(...){ok=0;}
+        PetscCallMPI(MPI_Allreduce(&ok,&all,1,MPI_INT,MPI_MIN,comm));
+        PetscCheck(all,comm,PETSC_ERR_MEM,"Hybrid recursive plan construction failed");
+        PetscCheck(planned<=std::numeric_limits<std::size_t>::max()-plan.advance_calls,comm,PETSC_ERR_ARG_OUTOFRANGE,"Hybrid recompute count overflow");
+        planned+=plan.advance_calls;
+        bool endpoint_checked=false;
+        std::function<PetscErrorCode(PetscInt,std::size_t,std::size_t,std::size_t,Vec)> visit;
+        visit=[&](PetscInt offset,std::size_t n,std::size_t c,std::size_t depth,Vec initial)->PetscErrorCode{
+            PetscFunctionBeginUser;
+            if(!n)PetscFunctionReturn(0);
+            auto split=plan.split[c][n];
+            if(!split){
+                VecOwner a,b;PetscCall(VecDuplicate(initial,&a.v));PetscCall(VecDuplicate(initial,&b.v));
+                for(std::size_t j=n;j>0;--j){
+                    PetscCall(VecCopy(initial,a.v));
+                    for(std::size_t k=1;k<j;++k){PetscCall(next(offset+static_cast<PetscInt>(k),a.v,b.v));std::swap(a.v,b.v);}
+                    PetscInt target=offset+static_cast<PetscInt>(j);PetscCall(next(target,a.v,b.v));
+                    if(target==hi){
+                        PetscCall(VecWAXPY(diff.v,-1.,end.v,b.v));PetscReal e=0,norm=0;PetscCall(VecNorm(diff.v,NORM_INFINITY,&e));PetscCall(VecNorm(end.v,NORM_INFINITY,&norm));
+                        PetscCheck(std::isfinite(e)&&e<=tolerance*std::max(PetscReal(1),norm),comm,PETSC_ERR_NOT_CONVERGED,"Hybrid disk endpoint replay differs");
+                        endpoint_checked=true;
+                    }
+                    PetscCall(reverse(target,a.v,b.v));
+                }
+            }else{
+                {VecOwner middle;PetscCall(VecDuplicate(initial,&middle.v));PetscCall(VecCopy(initial,middle.v));
+                 {VecOwner work;PetscCall(VecDuplicate(initial,&work.v));
+                  for(std::size_t k=1;k<=split;++k){PetscCall(next(offset+static_cast<PetscInt>(k),middle.v,work.v));std::swap(middle.v,work.v);}}
+                 out.peak_extra_memory_checkpoints=std::max(out.peak_extra_memory_checkpoints,depth+1);
+                 PetscCall(visit(offset+static_cast<PetscInt>(split),n-split,c-1,depth+1,middle.v));}
+                PetscCall(visit(offset,split,c,depth,initial));
+            }
+            PetscFunctionReturn(0);
+        };
+        PetscCall(visit(lo,plan.steps,plan.budget,0,start.v));
+        PetscCheck(endpoint_checked,comm,PETSC_ERR_PLIB,"Hybrid segment endpoint not checked");
+    }
+    PetscCheck(expected==0&&out.recomputed_steps==planned&&out.reverse_steps==static_cast<std::size_t>(steps)&&out.peak_extra_memory_checkpoints<=static_cast<std::size_t>(budget),
+        comm,PETSC_ERR_PLIB,"Hybrid replay accounting mismatch");
+    PetscCall(VecAXPY(carry.v,1.,ju0));PetscCall(MatMultTranspose(s0,carry.v,rpT.v));PetscCall(VecAXPY(gradient,1.,rpT.v));PetscCall(finite_vector(gradient));
     *stats=out;PetscFunctionReturn(0);
 }
 }
