@@ -191,3 +191,7 @@ if(BUILD_TESTING)
     add_test(NAME slurm_campaign COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_campaign.py)
   endif()
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME calibration_blackbox COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_calibration.py)
+endif()

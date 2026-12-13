@@ -56,7 +56,7 @@ def metrics_from_text(text, names):
     return values
 
 
-def metrics_from_fsi_step(text, names, step):
+def fsi_rows(text, step):
     if type(step) is not int or step < 1:
         raise ValueError("invalid FSI step")
     if "status=success" not in text.splitlines() or "status=failed" in text.splitlines():
@@ -68,7 +68,17 @@ def metrics_from_fsi_step(text, names, step):
             rows.append((int(match[1]), line))
     if [k for k, _ in rows] != list(range(1, step + 1)):
         raise RuntimeError("FSI accepted step sequence differs from declared experiment")
-    return metrics_from_text(rows[-1][1] + "\nstatus=success\n", names)
+    return [line for _, line in rows]
+
+
+def metrics_from_fsi_step(text, names, step):
+    rows = fsi_rows(text, step)
+    return metrics_from_text(rows[-1] + "\nstatus=success\n", names)
+
+
+def metrics_from_fsi_trajectory(text, names, step):
+    return [value for line in fsi_rows(text, step)
+            for value in metrics_from_text(line + "\nstatus=success\n", names)]
 
 
 def evaluate(spec, params):
@@ -95,7 +105,9 @@ def evaluate(spec, params):
         with Path("solver_stdout.log").open("w", encoding="utf-8") as f:
             subprocess.run(args, stdout=f, check=True)
         output = Path("solver_stdout.log").read_text()
-        if "fsi_step" in spec:
+        if "fsi_trajectory" in spec:
+            values = metrics_from_fsi_trajectory(output, spec["metrics"], spec["fsi_trajectory"])
+        elif "fsi_step" in spec:
             values = metrics_from_fsi_step(output, spec["metrics"], spec["fsi_step"])
         else:
             values = metrics_from_text(output, spec["metrics"])

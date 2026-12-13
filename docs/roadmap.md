@@ -57,3 +57,8 @@ Do not relabel interface-only or mocked scheduler tests as production acceptance
 Dakota first runtime attempt downloaded the official archive successfully but failed before invocation because libhdf5_hl.so.100 was missing (run 49105940045). The next attempt installs native RHEL8 HDF5/BLAS/LAPACK/MPI runtime libraries and records ldd output. Archive SHA-256 is pinned to the bytes observed from the official release download in that run; this is an observed checksum, not an independently signed publisher checksum.
 
 At ba1a83a, all three platform core jobs passed 19/19 tests including sequential GP, classical split R-hat/ESS, asynchronous Pareto and campaign recovery. PETSc passed 25/25 at d1ec040, including MatShell tangent/adjoint with 1 and 2 ranks. Slurm account queries must use JobID (array job/task identifiers), not JobIDRaw (raw individual IDs); the controller now explicitly requests JobID and rejects locked rows before retry. Official reference: https://slurm.schedmd.com/sacct.html .
+
+## EOPT-26–30 continuation
+
+- EOPT-26: bounded small-dimensional black-box damped least-squares with explicit budgets and normalized coordinates; regression tests.
+- EOPT-27: actual pinned EONSim-new two-parameter elastic FSI inversion of Young modulus and pressure. New six-step trajectory; small deterministic synthetic perturbations, three held-out steps, local weighted Fisher rank. Pending actual CI. Prior one-parameter inverse accepted at 5a3f69d / run 49106298325, not rerun merely to confirm unchanged historical evidence.
