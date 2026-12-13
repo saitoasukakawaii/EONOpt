@@ -314,7 +314,7 @@ jobs:
             -DEONSIM_SOURCE="$PWD/stage-upstream" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
             -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
             -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
-          cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions --parallel 2
+          cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions eonopt_fsi_action_inverse --parallel 2
           ctest --test-dir stage-build -V --output-on-failure
       - if: always()
         uses: actions/upload-artifact@v4

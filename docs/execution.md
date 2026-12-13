@@ -142,3 +142,33 @@ To run the new refined matching-domain integration study using a qualified upstr
     python tools/fsi_scaled.py /path/to/EONSim-new /path/to/eonsim REVISION --root /server/new-study --resolution 6 --ranks 2
  
 Increase resolution/ranks only after allocating resources and verifying mesh and solver runtime. Per-evaluation wall clock includes staging, launcher and output; do not interpret one small two-rank timing as production scaling. The test uses synthetic material recovery, and reuses verified evaluations only with matching request hashes.
+
+### Local contribution actions and callback-only native replay
+
+EONSim-new's opt-in `solve_fsi_history_actions` supplies the exact state
+shell, a frozen-geometry assembled preconditioner P and five rectangular
+history/endpoint MatShell operators with compressed rank-local contributions.
+These do not assemble global exact J or history AIJ matrices in the observer;
+they still retain local coefficients and use an assembled P. The old
+assembled reference entry is preserved for audit. The actual primal solver
+uses its own execution options (the new fixtures explicitly select native
+matrix-free/reduced PC).
+
+`eonopt/native_replay.hpp` gives an O(1)-storage fixed-stride restart
+schedule. Reverse target k uses checkpoint floor((k-1)/stride)*stride,
+replays to k, consumes borrowed operators before returning, then releases
+them. For N=6 and stride=2 there are 9 recomputed accepted steps and at most
+one live derivative step. This differs from storing all derivatives in a
+segment and from exact Revolve. Native EONSim checkpoint contents and
+restart signatures remain the authority for physical state. The
+cross-repository verification also saves per-step q/H snapshots to disk for
+replay checking (not a production storage recommendation).
+
+The new fixture verifies independent true Krylov residuals, full nonlinear
+parameter finite differences, local-vs-assembled actions and transpose dot
+identities. A refined two-rank inverse uses sparse noisy observations on
+odd steps and held-out even steps; no optimizer gradient is computed by
+finite differences. It is a synthetic problem, not a patient-specific
+validation. A global MUMPS factorization of reduced P is still the reference
+adjoint PC; scalable transpose multigrid/Schur, measured RSS and large
+multi-node campaigns remain separate acceptance gates.
