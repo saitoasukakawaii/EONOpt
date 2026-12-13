@@ -32,10 +32,13 @@ def solve(a,b):
     return x
 
 
-def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, tolerance=1e-7, max_iterations=30):
+def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, tolerance=1e-7, max_iterations=30, min_unit_step=None):
     n=len(initial)
     if not n or len(lower)!=n or len(upper)!=n or type(budget) is not int or budget<1 or type(max_iterations) is not int or max_iterations<1 or not (0<step<.25 and 0<tolerance<1):
         raise ValueError("invalid calibration setup")
+    if min_unit_step is None:min_unit_step=tolerance*.1
+    if type(min_unit_step) not in (int,float) or not math.isfinite(min_unit_step) or not 0<=min_unit_step<1:
+        raise ValueError("invalid minimum normalized step")
     if any(not all(math.isfinite(v) for v in (x,l,u)) or not l<u or not l<=x<=u or not math.isfinite(u-l) for x,l,u in zip(initial,lower,upper)):
         raise ValueError("invalid physical bounds")
     x=[(v-l)/(u-l) for v,l,u in zip(initial,lower,upper)]
@@ -82,7 +85,10 @@ def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, toleran
                     damping*=10;continue
                 candidate=[max(0.,min(1.,v+w)) for v,w in zip(x,d)]
                 delta=[a-b for a,b in zip(candidate,x)]
-                if max(abs(v) for v in delta)<=tolerance*.1:
+                # A gradient tolerance and a step tolerance are different
+                # quantities. Zero cutoff permits any representable step;
+                # keep the historical cutoff for legacy callers by default.
+                if max(abs(v) for v in delta)<=min_unit_step or physical(candidate)==physical(x):
                     damping*=10;continue
                 trial,value=evaluate(candidate)
                 predicted=-dot(g,delta)-.5*math.fsum(delta[i]*dot(H[i],delta) for i in range(n))
