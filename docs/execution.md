@@ -79,3 +79,14 @@ differences, the forward tangent, and a second-order Taylor residual.
 This API is a dense derivative contract for small systems, not a distributed
 matrix-free FSI adjoint; checkpoint recomputation and coupled FSI verification
 remain separate acceptance requirements.
+
+### Distributed PDE-constrained optimization benchmark
+
+The PETSc-enabled test `tao_poisson_control` solves a finite-difference
+Dirichlet Poisson source-control problem with actual distributed KSP state and
+transpose-adjoint solves inside TAO. Its quadratic objective tracks a sine
+eigenmode plus L2 source regularization. The discrete eigenvalue gives an
+independent closed-form optimal source; a directional finite difference tests
+the adjoint gradient before optimization. The same test runs with one and two
+MPI ranks. This is a reduced-space discrete PDE benchmark, not a production FSI
+or full-space PDE optimization test.
