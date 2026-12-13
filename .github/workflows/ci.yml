@@ -221,3 +221,17 @@ jobs:
           cmake -S tests/consumer -B consumer-build -DCMAKE_PREFIX_PATH="$PWD/install"
           cmake --build consumer-build --parallel 2
           ctest --test-dir consumer-build --output-on-failure
+          # Verify actual process dependencies, not just target definitions.
+          ldd consumer-build/consumer_petsc | tee petsc-consumer-ldd.txt
+          if grep -Ei 'lib(ipopt|mumps[^ ]*_seq|mpiseq)' petsc-consumer-ldd.txt; then
+            echo "MPI consumer linked sequential Ipopt/MUMPS"; exit 1
+          fi
+          ldd consumer-build/consumer_ipopt | tee ipopt-consumer-ldd.txt
+          if grep -Ei 'lib(petsc|mpi\.so|mpi_cxx)' ipopt-consumer-ldd.txt; then
+            echo "Serial Ipopt consumer linked MPI/PETSc"; exit 1
+          fi
+          if cmake -S tests/consumer -B incompatible-build -DCMAKE_PREFIX_PATH="$PWD/install" -DEONOPT_TEST_BAD_ABI=ON > incompatible.log 2>&1; then
+            cat incompatible.log; echo "Incompatible process ABI was accepted"; exit 1
+          fi
+          cat incompatible.log
+          grep -q 'EONOPT_PROCESS_ABI' incompatible.log

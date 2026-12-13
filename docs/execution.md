@@ -111,3 +111,25 @@ The campaign freezes spec, point and declared material identities, records submi
 ### Distributed disk-backed discrete adjoint (EOPT-28)
 
 The optional PETSc API in `distributed_checkpoint.hpp` records collectively written binary Vec checkpoints in a new shared directory, with per-file FNV-1a accidental-corruption checks and an identity/schedule manifest published only after completion. Replay validates each segment endpoint, recomputes intermediate states, and applies the caller's KSP transpose solve and B/Rp transpose actions. Only one segment of state vectors is resident during replay. The caller owns the model and must include every accepted-step state/history variable in its state representation, as well as all inputs and runtime identity. The current fixed-layout API does not automatically persist a solver's multistep/FSI internal histories, repartition across incompatible vector layouts, provide cryptographic authenticity or guarantee crash durability on arbitrary filesystems. The new reference test uses a nonsymmetric distributed linear evolution, independent central differences and deliberate checkpoint corruption; actual FSI adjoint integration remains separate.
+
+### Co-installed serial and distributed backends
+
+The combined build retains all eight adapters but does not promise that every
+third-party library can share a process. Distribution Ipopt packages can use
+sequential MUMPS, which exposes MPI/MUMPS symbols incompatible with an MPI
+PETSc process; see https://www.coin-or.org/Ipopt/INSTALL.html (MUMPS note).
+The first combined run had MPI termination and PETSc shared-rank failures
+despite successful single-backend tests. Do not hide those failures by
+skipping MPI tests or forcing a different MPI transport.
+
+The exported `EONOpt::eonopt` aggregate continues to provide the configured
+backends for the usual single-backend builds. When PETSc or MPI-enabled Sacado
+is enabled together with Ipopt, it deliberately excludes Ipopt.
+Use `EONOpt::ipopt` for a separate serial worker executable (it links the
+serial-safe `EONOpt::core`), and `EONOpt::petsc` or `EONOpt::sacado` for MPI
+workers. The library artifacts are installed side by side. CMake rejects
+explicitly mixing these incompatible process-ABI targets. The negative
+consumer configuration, dynamic dependency inspection and actual serial/MPI
+installed-consumer tests verify this contract. This is conservative even for
+custom Ipopt builds with a compatible MUMPS; same-process support would need a
+separately qualified build/runtime ABI policy.
