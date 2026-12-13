@@ -380,3 +380,7 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME slurm_rank_probe COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slurm_rank_probe.py)
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME replay_optimizer COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replay_optimizer.py)
+endif()
