@@ -1,7 +1,7 @@
 name: EONOpt verification
 on:
   push:
-    branches: [main, eopt-01-15]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -99,6 +99,8 @@ jobs:
           unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
           export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
           export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp
+          export OMPI_MCA_rmaps_base_oversubscribe=1
+          export PRTE_MCA_rmaps_default_mapping_policy=:oversubscribe
           (
             cd upstream
             cmake --preset release -B build -DBUILD_TESTING=OFF \
@@ -114,4 +116,8 @@ jobs:
           path: |
             runs/**/receipt.json
             runs/**/request.json
+            runs/**/stdout.log
+            runs/**/stderr.log
+            runs/**/solver_stdout.log
+            runs/**/responses.json
           if-no-files-found: warn

@@ -86,8 +86,14 @@ def request(spec, point):
     launcher = spec.get("launcher", [])
     if not isinstance(launcher, list) or not all(isinstance(a, str) for a in launcher):
         raise ValueError("launcher must be an argument list")
-    env = {k: os.environ[k] for k in spec.get("inherit_env", ["PATH", "SYSTEMROOT", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"]) if k in os.environ}
-    env.update(spec.get("environment", {}))
+    inherit = spec.get("inherit_env", ["PATH", "SYSTEMROOT", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"])
+    overrides = spec.get("environment", {})
+    if not isinstance(inherit, list) or any(not isinstance(k, str) or not k or "=" in k or "\0" in k for k in inherit):
+        raise ValueError("inherit_env must be a list of environment variable names")
+    if not isinstance(overrides, dict) or any(not isinstance(k, str) or not k or "=" in k or "\0" in k or not isinstance(v, str) or "\0" in v for k, v in overrides.items()):
+        raise ValueError("environment must map names to strings")
+    env = {k: os.environ[k] for k in inherit if k in os.environ}
+    env.update(overrides)
     threads = spec.get("threads", 1)
     if type(threads) is not int or threads < 1:
         raise ValueError("invalid thread count")
@@ -190,7 +196,7 @@ def run(spec, point, root):
                     raise
             receipt["returncode"] = process.returncode
             if process.returncode != 0:
-                raise RuntimeError("solver failed: " + str(process.returncode))
+                raise RuntimeError(f"solver failed: {process.returncode}; see {attempt / 'stderr.log'}")
             raw = attempt / "responses.json"
             if raw.is_symlink() or not raw.is_file():
                 raise RuntimeError("missing ordinary response file")

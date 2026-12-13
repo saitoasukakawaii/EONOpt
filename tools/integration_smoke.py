@@ -2,6 +2,7 @@
 """Test actual EON solver executables using new parameter values, not accepted benchmarks."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -39,13 +40,37 @@ def main():
             (d/"template").write_text(src)
             inputs["template"]=str(d/"template")
             inputs["cube.msh"]=str(repo/"cases/poisson/cube.msh")
-            adapter.update(metrics=["l2_error","true_residual"])
+            prefix = os.environ.get("CONDA_PREFIX")
+            if not prefix:
+                raise RuntimeError("EONSim integration requires the pinned activated PETSc runtime")
+            mpi = Path(prefix) / "bin/mpiexec"
+            if not mpi.is_file():
+                raise RuntimeError("pinned mpiexec missing")
+            adapter.update(metrics=["l2_error","true_residual"], launcher=[str(mpi), "-n", "1"])
             params=["k"];point=[2.3];responses=["l2_error","residual"]
         (d/"adapter.json").write_text(json.dumps(adapter))
         spec={"parameters":params,"responses":responses,
               "identity":{"solver_revision":a.revision,"configuration_id":"integration-smoke-v1","data_id":"pinned-template","environment_id":"explicit-CI-build","seed":1},
               "identity_files":[str(exe)],"command":[sys.executable,"solver_adapter.py","adapter.json"],"inputs":inputs,"deterministic":False}
-        receipt=run(spec,point,a.root)
+        if a.kind == "sim":
+            # Preserve only the approved runtime environment, not arbitrary CI variables.
+            spec["inherit_env"] = [
+                "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP",
+                "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "CONDA_PREFIX", "PETSC_DIR",
+                "OPAL_PREFIX", "PMIX_INSTALL_PREFIX", "PRTE_PREFIX", "HWLOC_COMPONENTS",
+                "OMPI_MCA_pml", "OMPI_MCA_btl", "OMPI_MCA_btl_vader_single_copy_mechanism",
+                "OMPI_MCA_rmaps_base_oversubscribe", "PRTE_MCA_rmaps_default_mapping_policy",
+                "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+            ]
+            spec["identity_files"].append(str(mpi))
+        try:
+            receipt=run(spec,point,a.root)
+        except Exception:
+            # Only public synthetic fixture logs are printed by this integration test.
+            for log in sorted(a.root.glob("*/attempt-*/*.log")):
+                print(f"--- {log.relative_to(a.root)} ---", file=sys.stderr)
+                print(log.read_text(encoding="utf-8", errors="replace")[-16000:], file=sys.stderr)
+            raise
         x,y=receipt["responses"]
         if a.kind=="cardio" and not (0<x<30 and 0<y<300):
             raise RuntimeError("Cardio0D smoke sanity check failed")

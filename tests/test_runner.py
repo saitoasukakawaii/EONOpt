@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,27 @@ from dakota_driver import parse
 
 
 class Runner(unittest.TestCase):
+    def test_explicit_environment_identity(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            model = p / "model.py"
+            model.write_text('import json,os\nassert "EONOPT_PRIVATE_TEST" not in os.environ\njson.dump({"responses":[float(os.environ["EONOPT_RUNTIME_TEST"])]},open("responses.json","w"))\n')
+            spec = {"parameters": ["x"], "responses": ["y"],
+                    "identity": {"solver_revision": "test", "configuration_id": "env", "data_id": "none", "environment_id": "test", "seed": 1},
+                    "command": [sys.executable, "model.py"], "inputs": {"model.py": str(model)}, "deterministic": True,
+                    "inherit_env": ["PATH", "SYSTEMROOT", "EONOPT_RUNTIME_TEST"]}
+            with patch.dict(os.environ, {"EONOPT_RUNTIME_TEST": "2", "EONOPT_PRIVATE_TEST": "secret"}):
+                first = run(spec, [1], p / "runs")
+            with patch.dict(os.environ, {"EONOPT_RUNTIME_TEST": "3", "EONOPT_PRIVATE_TEST": "secret"}):
+                second = run(spec, [1], p / "runs")
+            self.assertEqual(first["responses"], [2])
+            self.assertEqual(second["responses"], [3])
+            self.assertNotEqual(first["key"], second["key"])
+            self.assertNotIn("secret", json.dumps(read_json(p / "runs" / first["key"] / first["attempt"] / "request.json")))
+            with self.assertRaises(ValueError):
+                run({**spec, "environment": {"X": 3}}, [1], p / "runs")
+
     def test_resume_failure_and_identity(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
