@@ -266,3 +266,20 @@ jobs:
             -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
           cmake --build kernel-build --target eonopt_eonsim_kernel_test --parallel 2
           ctest --test-dir kernel-build --output-on-failure
+          # Actual new matching-domain FSI mesh, not a replay of the accepted inverse.
+          cmake --build kernel-build --target eonsim --parallel 2
+          python3 tools/fsi_scaled.py upstream kernel-build/eonsim/eonsim 833b28a9d1e9d645daf48e1ca0cb4c7125bed979 --root scaled-fsi --resolution 6 --ranks 2
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eonsim-refined-fsi-evidence
+          path: |
+            scaled-fsi/inverse_report.json
+            scaled-fsi/progress.json
+            scaled-fsi/prepare.log
+            scaled-fsi/fixture/partition_receipt.json
+            scaled-fsi/runs/**/receipt.json
+            scaled-fsi/runs/**/request.json
+            scaled-fsi/runs/**/solver_stdout.log
+            scaled-fsi/runs/**/stderr.log
+          if-no-files-found: warn

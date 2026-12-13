@@ -133,3 +133,12 @@ consumer configuration, dynamic dependency inspection and actual serial/MPI
 installed-consumer tests verify this contract. This is conservative even for
 custom Ipopt builds with a compatible MUMPS; same-process support would need a
 separately qualified build/runtime ABI policy.
+
+### Multistep and scalable FSI optimization
+`history.hpp` and `petsc_history.hpp` accept separate residual derivatives with respect to each accepted history state. The distributed implementation maintains only a ring of lag-depth+1 tangent/adjoint RHS vectors. Solver-owned state trajectories are not included in that memory count. BDF2 and first-order generalized-alpha rate maps are fixed-schedule reference implementations. A full FSI implementation must also differentiate the second-order displacement map, constraints, ALE geometry, history updates, and RCR ports; the local EONSim kernel bridge is not an assembled global transpose. `checkpoint_plan.hpp` provides a bounded recursive schedule optimized over its own restricted split policy, not the exact Revolve schedule. `multifidelity.hpp` and `hmc.hpp` add paired two-level GP correction and reflective HMC with fixed mass and warmup-only step adaptation.
+ 
+To run the new refined matching-domain integration study using a qualified upstream EONSim build and activated PETSc runtime:
+ 
+    python tools/fsi_scaled.py /path/to/EONSim-new /path/to/eonsim REVISION --root /server/new-study --resolution 6 --ranks 2
+ 
+Increase resolution/ranks only after allocating resources and verifying mesh and solver runtime. Per-evaluation wall clock includes staging, launcher and output; do not interpret one small two-rank timing as production scaling. The test uses synthetic material recovery, and reuses verified evaluations only with matching request hashes.

@@ -262,3 +262,7 @@ if(BUILD_TESTING)
   target_link_libraries(eonopt_multifidelity_tests PRIVATE EONOpt::eonopt)
   add_test(NAME multifidelity_hmc COMMAND eonopt_multifidelity_tests)
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME structured_tet_fixture COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_structured_tet.py)
+endif()
