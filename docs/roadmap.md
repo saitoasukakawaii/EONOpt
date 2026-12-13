@@ -123,3 +123,7 @@ EOPT-01–55 baseline e6eca8b passed all 19 CI jobs (49113184109) and all 19 act
 
 - EOPT-69: synthetic curved vascular phantom generated from pinned conforming tube mesh, identical piecewise axial shear in fluid/wall, sparse noisy BDF2 inverse using regenerated history gradient. Real patient anatomy/measurements and spatial Young-modulus FSI inversion remain unverified; no clinical data provided.
 - EOPT-70: Linux per-rank lifetime peak RSS max and sum (not simultaneous global RSS), 2/4-rank regenerated 2,595-cell CI cases, explicit existing-allocation srun/mpiexec benchmark driver with input/executable checksums, raw log and validated receipt. No institutional cluster job submitted or multi-node scaling claim.
+
+## EOPT-71–75 continuation
+- EOPT-71: upstream 3648406, disjoint stable joined-cell Young modulus groups in native elastic FSI, uniform fallback E. Actual material coefficient shared by native residual/tangent, cached and uncached state action and history derivative. Exact new group columns appended after RCR. Native checkpoint signature includes group data. Bounded replicated mapping metadata, not a fully distributed input field.
+- EOPT-72: actual refined heterogeneous FSI BDF2 and generalized-alpha two-rank integration, five separate independent nonlinear FD checks, assembled vs regenerated parameter columns, native replay, wrong material restart rejection, and BDF2 synthetic two-group E inverse using exact transient adjoint TAO. Source submitted; current CI pending.

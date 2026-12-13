@@ -82,3 +82,12 @@ add_test(NAME fsi_curved_vessel_inverse_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${M
 set_tests_properties(fsi_curved_vessel_inverse_mpi2 PROPERTIES FIXTURES_REQUIRED curved_vessel TIMEOUT 600)
 add_test(NAME fsi_regenerated_scaled_mpi4 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_actions> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/regenerated-scaled-mpi4" scaled regenerate ${MPIEXEC_POSTFLAGS})
 set_tests_properties(fsi_regenerated_scaled_mpi4 PROPERTIES FIXTURES_REQUIRED action_scaled TIMEOUT 480)
+
+add_executable(eonopt_fsi_young_groups test_young_groups.cpp ../../src/tao.cpp)
+target_include_directories(eonopt_fsi_young_groups PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+target_compile_definitions(eonopt_fsi_young_groups PRIVATE EONOPT_HAS_PETSC=1)
+target_link_libraries(eonopt_fsi_young_groups PRIVATE EONSim::core)
+foreach(scheme bdf2 alpha)
+  add_test(NAME fsi_young_groups_${scheme}_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_young_groups> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/young-groups-${scheme}-mpi2" ${scheme} ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(fsi_young_groups_${scheme}_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 480)
+endforeach()
