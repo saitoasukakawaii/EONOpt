@@ -359,3 +359,7 @@ if(BUILD_TESTING)
   target_link_libraries(eonopt_cardio_discrepancy_tests PRIVATE EONOpt::core)
   add_test(NAME cardio_discrepancy COMMAND eonopt_cardio_discrepancy_tests)
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME cardio_inverse_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cardio_inverse_report.py)
+endif()
