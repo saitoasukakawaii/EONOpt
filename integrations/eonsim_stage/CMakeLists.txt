@@ -133,3 +133,12 @@ foreach(mode inverse-cell inverse-basis)
   add_test(NAME fsi_owned_${mode}_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-${mode}-mpi2" ${mode} ${MPIEXEC_POSTFLAGS})
   set_tests_properties(fsi_owned_${mode}_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 600)
 endforeach()
+
+# Export on the actual two-rank mesh, then restore on a different four-rank
+# partition. Only material values are portable; accepted state is not.
+add_test(NAME fsi_owned_material_export_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_young> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-material-export" export ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_owned_material_export_mpi2 PROPERTIES FIXTURES_REQUIRED action_scaled FIXTURES_SETUP owned_material_export TIMEOUT 120)
+add_test(NAME fsi_owned_material_restore_mpi4 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_young> "${CMAKE_CURRENT_BINARY_DIR}/action-scaled-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-material-restored" restore "${CMAKE_CURRENT_BINARY_DIR}/owned-material-export" ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_owned_material_restore_mpi4 PROPERTIES FIXTURES_REQUIRED "action_scaled;owned_material_export" TIMEOUT 480)
+add_test(NAME fsi_owned_material_posterior_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-material-posterior" posterior ${MPIEXEC_POSTFLAGS})
+set_tests_properties(fsi_owned_material_posterior_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 600)
