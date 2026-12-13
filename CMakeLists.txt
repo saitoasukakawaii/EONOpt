@@ -335,3 +335,7 @@ if(BUILD_TESTING AND EONOPT_WITH_PETSC)
   add_test(NAME distributed_trust COMMAND eonopt_distributed_trust_tests)
   add_test(NAME distributed_trust_mpi2 COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_distributed_trust_tests> ${MPIEXEC_POSTFLAGS})
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME owned_field_benchmark_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_owned_field_benchmark_report.py)
+endif()
