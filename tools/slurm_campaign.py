@@ -38,7 +38,39 @@ def exclusive(path):
         (lock / "owner.json").unlink(missing_ok=True)
         lock.rmdir()
 
-def initialize(root, spec, points, workers, ranks, walltime):
+def allocation_flags(spec, ranks, resources):
+    """Explicit optional resource constraints, preserving old one-node manifests.
+
+    For >1 nodes the application must use an srun step with exactly the
+    declared task count. No inference from a solver command or local host.
+    """
+    if resources is None:
+        return []
+    if not isinstance(resources, dict) or set(resources) != {"nodes", "tasks_per_node", "memory_mb", "partition"}:
+        raise ValueError("invalid resource profile")
+    nodes, per, mem, partition = (resources[k] for k in ("nodes", "tasks_per_node", "memory_mb", "partition"))
+    if type(nodes) is not int or not 1 <= nodes <= ranks or type(per) is not int or per < 1 or nodes*per != ranks:
+        raise ValueError("explicit balanced rank allocation required: nodes*tasks_per_node=ranks")
+    if mem is not None and (type(mem) is not int or mem < 1):
+        raise ValueError("invalid per-node memory MiB")
+    if partition is not None and (not isinstance(partition, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", partition)):
+        raise ValueError("invalid Slurm partition")
+    if nodes > 1:
+        launcher = spec.get("launcher", [])
+        if (not isinstance(launcher, list) or not launcher or
+            Path(launcher[0]).name != "srun" or
+            launcher[1:] != ["--nodes="+str(nodes), "--ntasks="+str(ranks),
+                             "--ntasks-per-node="+str(per)]):
+            raise ValueError("multi-node launcher must explicitly match balanced srun allocation")
+    flags = ["--nodes="+str(nodes), "--ntasks-per-node="+str(per)]
+    if mem is not None:
+        flags.append("--mem="+str(mem)+"M")
+    if partition is not None:
+        flags.append("--partition="+partition)
+    return flags
+
+
+def initialize(root, spec, points, workers, ranks, walltime, resources=None):
     root = Path(root).resolve()
     if not isinstance(points, list) or not points or not spec.get("deterministic", False):
         raise ValueError("nonempty deterministic campaign required")
@@ -47,6 +79,7 @@ def initialize(root, spec, points, workers, ranks, walltime):
     frozen = [numeric(p, len(spec["parameters"])) for p in points]
     if len({digest(canonical(p)) for p in frozen}) != len(frozen):
         raise ValueError("duplicate campaign points")
+    flags = allocation_flags(spec, ranks, resources)
     material = material_identity(spec)
     root.mkdir(parents=True, exist_ok=False)
     (root / "rows").mkdir()
@@ -54,6 +87,9 @@ def initialize(root, spec, points, workers, ranks, walltime):
     write_json(root / "points.json", frozen)
     manifest = {"schema": 1, "id": uuid.uuid4().hex, "count": len(frozen), "workers": workers, "ranks": ranks,
                 "walltime": walltime, "material": material, "spec_sha256": file_digest(root / "spec.json"), "points_sha256": file_digest(root / "points.json"), "submissions": []}
+    if resources is not None:
+        manifest["resources"] = resources
+        manifest["allocation_flags"] = flags
     write_json(root / "manifest.json", manifest)
     return manifest
 
@@ -62,6 +98,8 @@ def load(root):
     if m["schema"] != 1 or m["spec_sha256"] != file_digest(root / "spec.json") or m["points_sha256"] != file_digest(root / "points.json"):
         raise RuntimeError("campaign inputs changed")
     spec = read_json(root / "spec.json")
+    if allocation_flags(spec, m["ranks"], m.get("resources")) != m.get("allocation_flags", []):
+        raise RuntimeError("campaign resource profile changed")
     if m["material"] != material_identity(spec):
         raise RuntimeError("campaign material or controller changed; create a new campaign")
     return m, spec, read_json(root / "points.json")
@@ -151,7 +189,7 @@ def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.
         script.write_text("#!/bin/sh\nset -eu\nexec " + shlex.join(cmd) + ' --index "$SLURM_ARRAY_TASK_ID"\n')
         args = ["sbatch", "--parsable", "--job-name=eonopt-" + token, "--array=" + ",".join(map(str, indices)) + "%" + str(m["workers"]),
                 "--ntasks=" + str(m["ranks"]), "--cpus-per-task=" + str(spec.get("threads", 1)),
-                "--time=" + m["walltime"], str(script)]
+                "--time=" + m["walltime"]] + allocation_flags(spec, m["ranks"], m.get("resources")) + [str(script)]
         output = execute(args, text=True).strip()
         if not re.fullmatch(r"\d+(;[A-Za-z0-9_.-]+)?", output):
             raise RuntimeError("ambiguous sbatch response; reconcile submission intent")
@@ -218,6 +256,10 @@ def main():
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--ranks", type=int, default=1)
     p.add_argument("--walltime", default="01:00:00")
+    p.add_argument("--nodes", type=int)
+    p.add_argument("--tasks-per-node", type=int)
+    p.add_argument("--memory-mb", type=int)
+    p.add_argument("--partition")
     p.add_argument("--index", type=int)
     p.add_argument("--intent")
     p.add_argument("--job-id")
@@ -225,7 +267,13 @@ def main():
     if a.mode == "init":
         if not a.spec or not a.points:
             p.error("init requires spec and points")
-        result = initialize(a.root, read_json(a.spec), read_json(a.points), a.workers, a.ranks, a.walltime)
+        resources = None
+        if any(v is not None for v in (a.nodes,a.tasks_per_node,a.memory_mb,a.partition)):
+            if a.nodes is None or a.tasks_per_node is None:
+                p.error("explicit --nodes and --tasks-per-node required with resource profile")
+            resources = {"nodes":a.nodes,"tasks_per_node":a.tasks_per_node,
+                         "memory_mb":a.memory_mb,"partition":a.partition}
+        result = initialize(a.root, read_json(a.spec), read_json(a.points), a.workers, a.ranks, a.walltime, resources)
     elif a.mode == "worker":
         if a.index is None:
             p.error("worker requires index")
