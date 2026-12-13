@@ -292,7 +292,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: saitoasukakawaii/EONSim-new
-          ref: 3648406eb9ee8c5411ce92c6fa077b8b3ba783c1
+          ref: 19aad3b7a8f83c1d3811fd205e44464e198e4867
           path: stage-upstream
           persist-credentials: false
       - name: Actual projected FSI stage tangent and adjoint
@@ -314,7 +314,7 @@ jobs:
             -DEONSIM_SOURCE="$PWD/stage-upstream" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
             -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
             -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
-          cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions eonopt_fsi_action_inverse eonopt_fsi_young_groups eonopt_fsi_physical_pc --parallel 2
+          cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions eonopt_fsi_action_inverse eonopt_fsi_young_groups eonopt_fsi_physical_pc eonopt_fsi_owned_young --parallel 2
           ctest --test-dir stage-build -V --output-on-failure
       - if: always()
         uses: actions/upload-artifact@v4
