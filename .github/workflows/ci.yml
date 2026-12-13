@@ -325,3 +325,81 @@ jobs:
             stage-build/Testing/Temporary/LastTest.log
             stage-build/owned-field-report.json
           if-no-files-found: warn
+
+  cardio-native-inverse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio0D
+          ref: 6a51251bdda11715cf088599f8a9e49599390d92
+          path: inverse-cardio0d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio1D
+          ref: ce75ed84eacad0c748fb12b10b956e4a4418c84e
+          path: inverse-cardio1d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardioCoupling
+          ref: 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
+          path: inverse-coupling
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y gfortran pkg-config libeigen3-dev libyaml-cpp-dev libfftw3-dev libjsoncpp-dev
+          test "$(git -C inverse-cardio0d rev-parse HEAD)" = 6a51251bdda11715cf088599f8a9e49599390d92
+          test "$(git -C inverse-cardio1d rev-parse HEAD)" = ce75ed84eacad0c748fb12b10b956e4a4418c84e
+          test "$(git -C inverse-coupling rev-parse HEAD)" = 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
+          cmake -S integrations/cardio_inverse -B native-cardio-build -DCMAKE_BUILD_TYPE=Release \
+            -DEON_CARDIO0D_SOURCE_DIR="$PWD/inverse-cardio0d" \
+            -DEON_CARDIO1D_SOURCE_DIR="$PWD/inverse-cardio1d" \
+            -DEON_COUPLING_SOURCE_DIR="$PWD/inverse-coupling"
+          cmake --build native-cardio-build --target eonopt_native_cardio --parallel 2
+          ctest --test-dir native-cardio-build -V --output-on-failure
+          python3 tools/cardio_inverse_report.py native-cardio-build native-cardio-build/report.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cardio-inverse-evidence
+          path: |
+            native-cardio-build/*.csv
+            native-cardio-build/report.json
+            native-cardio-build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  cross-repository-acceptance:
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [core, optional-backends, integration, dakota-runtime, slurm-runtime, combined-install, eonsim-kernel-derivatives, eonsim-global-stage, cardio-native-inverse]
+    steps:
+      - name: Require every dependency on this workflow head
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          status = {k: v["result"] for k, v in json.loads(os.environ["RESULTS"]).items()}
+          expected = {"core", "optional-backends", "integration", "dakota-runtime", "slurm-runtime", "combined-install", "eonsim-kernel-derivatives", "eonsim-global-stage", "cardio-native-inverse"}
+          accepted = set(status) == expected and all(v == "success" for v in status.values())
+          report = {"source_sha": os.environ["SOURCE_SHA"], "workflow_run": os.environ["RUN_ID"],
+                    "results": status, "accepted": accepted,
+                    "scope": "pinned synthetic native inverse and separate FSI verification; not a monolithic 0D/1D/3D calibration"}
+          Path("cross-repository-acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          if not accepted:
+              raise SystemExit("current-head cross-repository gate incomplete")
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-repository-acceptance
+          path: cross-repository-acceptance.json
+          if-no-files-found: warn
