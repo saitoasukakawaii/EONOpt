@@ -101,6 +101,10 @@ def request(spec, point):
             if exe is None:
                 raise FileNotFoundError(args[0])
             programs[args[0]] = {"path": str(Path(exe).resolve()), "sha256": file_digest(exe)}
+    identities = {}
+    for name in spec.get("identity_files", []):
+        path = str(Path(name).resolve(strict=True))
+        identities[path] = file_digest(path)
     inputs = {}
     reserved = {"parameters.json", "responses.json", "stdout.log", "stderr.log", "receipt.json", "request.json"}
     for dest, src in spec.get("inputs", {}).items():
@@ -116,7 +120,7 @@ def request(spec, point):
         raise ValueError("invalid timeout")
     req = {"schema": 1, "identity": identity, "parameters": dict(zip(names, point)), "responses": responses,
            "command": command, "launcher": launcher, "programs": programs, "environment_sha256": env_hash,
-           "inputs": inputs, "timeout_seconds": timeout, "deterministic": spec.get("deterministic", False)}
+           "inputs": inputs, "identity_files": identities, "timeout_seconds": timeout, "deterministic": spec.get("deterministic", False)}
     return req, env
 
 
@@ -161,6 +165,9 @@ def run(spec, point, root):
             for item in req["programs"].values():
                 if file_digest(item["path"]) != item["sha256"]:
                     raise RuntimeError("executable changed during staging")
+            for path, expected in req["identity_files"].items():
+                if file_digest(path) != expected:
+                    raise RuntimeError("identity file changed: " + path)
             command = list(req["command"])
             command[0] = req["programs"][command[0]]["path"]
             launcher = list(req["launcher"])
