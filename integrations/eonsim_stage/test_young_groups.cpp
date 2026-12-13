@@ -193,6 +193,9 @@ struct GaussNewton{
         auto g=gather_parameters(out.gradient.get());
         for(std::size_t i=0;i<g.size();++i){g[i]+=prior*direction[i];quadratic+=prior*direction[i]*direction[i];}
         const double q=std::inner_product(g.begin(),g.end(),direction.begin(),0.);
+        if(!(q>0&&std::abs(q-quadratic)<1e-9*std::max(1.,quadratic)))
+            EONSIM_PETSC(PetscPrintf(comm,"FSI_GN_QUADRATIC_FAILURE q=%.17g tangent_energy=%.17g prior=%.17g direction_norm=%.17g\n",
+                q,quadratic,prior,std::sqrt(std::inner_product(direction.begin(),direction.end(),direction.begin(),0.))));
         gate(q>0&&std::abs(q-quadratic)<1e-9*std::max(1.,quadratic),"FSI Gauss-Newton quadratic identity");
         return g;
     }
@@ -288,11 +291,19 @@ void noisy_trust(MPI_Comm comm,const MeshPartition& mesh,Config truth,const fs::
     eonopt::PetscTrustAction hv=[&](Vec p,Vec d,Vec result)->PetscErrorCode{
         try{
             auto z=gather_parameters(p),direction=gather_parameters(d);
+            // Solve sensitivity equations at unit input scale. Absolute
+            // inner KSP tolerance must not erase small Krylov directions
+            // near outer convergence. Rescale the linear action afterward.
+            ++h_calls;
+            const double magnitude=std::hypot(direction[0],direction[1]);
+            gate(std::isfinite(magnitude),"nonfinite material direction");
+            if(magnitude==0.){EONSIM_PETSC(VecSet(result,0.));return 0;}
+            for(auto& v:direction)v/=magnitude;
             auto c=truth;for(int i=0;i<2;++i)c.fsi.young_groups[i].value=lo+span*z[i];
             GaussNewton gn{comm,mesh,c,root};gn.observation_weight=fit.weight.get();gn.train_odd=true;gn.physical_pc=true;gn.endpoint=0.;gn.prior=0.;
-            auto h=gn.apply({0.,0.,0.,span*direction[0],span*direction[1]},root/("newton-hv-"+std::to_string(++h_calls)));
+            auto h=gn.apply({0.,0.,0.,span*direction[0],span*direction[1]},root/("newton-hv-"+std::to_string(h_calls)));
             max_h_residual=std::max(max_h_residual,gn.max_linear_residual);max_h_iterations=std::max(max_h_iterations,gn.max_linear_iterations);
-            fill(result,{span*h[3],span*h[4]});return 0;
+            fill(result,{magnitude*span*h[3],magnitude*span*h[4]});return 0;
         }catch(const std::exception& e){SETERRQ(comm,PETSC_ERR_LIB,"%s",e.what());}
         catch(...){SETERRQ(comm,PETSC_ERR_LIB,"noisy material Hessian action failed");}
     };
