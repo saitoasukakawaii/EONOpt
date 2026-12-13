@@ -3,6 +3,7 @@
 #include <eonsim/fsi_domains.hpp>
 #include <eonopt/native_replay.hpp>
 #include <eonopt/petsc_implicit_history.hpp>
+#include <eonopt/petsc_coupled_sweep_pc.hpp>
 #include <petscviewer.h>
 #include <filesystem>
 #include <fstream>
@@ -52,13 +53,22 @@ inline fs::path generation(const fs::path& dir,int step){
         if(in&&format=="EONSim_checkpoint_v3"&&k==step){gate(found.empty(),"duplicate checkpoint generation");found=entry.path();}}
     gate(!found.empty(),"missing native checkpoint");return found;
 }
-inline K solver(const FsiStageLinearizationView& v){
+// Optional owner lives longer than the returned KSP; default path unchanged.
+inline K solver(const FsiStageLinearizationView& v,eonopt::PetscCoupledSweepPC* physics=nullptr){
     gate(v.state_action&&v.state_preconditioner&&!v.tangent&&v.history&&v.history->local_actions,"expected local action mode");
     K k;auto comm=PetscObjectComm((PetscObject)v.stage);EONSIM_PETSC(KSPCreate(comm,k.put()));
     EONSIM_PETSC(KSPSetOperators(k.get(),v.state_action,v.state_preconditioner));EONSIM_PETSC(KSPSetType(k.get(),KSPGMRES));
     EONSIM_PETSC(KSPSetPCSide(k.get(),PC_RIGHT));EONSIM_PETSC(KSPSetNormType(k.get(),KSP_NORM_UNPRECONDITIONED));EONSIM_PETSC(KSPGMRESSetRestart(k.get(),60));
-    PC pc;EONSIM_PETSC(KSPGetPC(k.get(),&pc));EONSIM_PETSC(PCSetType(pc,PCLU));EONSIM_PETSC(PCFactorSetMatSolverType(pc,MATSOLVERMUMPS));
-    EONSIM_PETSC(KSPSetTolerances(k.get(),1e-11,1e-12,PETSC_DEFAULT,300));EONSIM_PETSC(KSPSetErrorIfNotConverged(k.get(),PETSC_TRUE));return k;
+    PC pc;EONSIM_PETSC(KSPGetPC(k.get(),&pc));
+    if(physics){
+        auto fluid=v.layout.fields.at("velocity");const auto& pressure=v.layout.fields.at("pressure");
+        fluid.insert(fluid.end(),pressure.begin(),pressure.end());
+        std::vector<std::vector<PetscInt>> groups{v.layout.fields.at("structure"),fluid,v.layout.fields.at("mesh")};
+        for(auto& group:groups)std::sort(group.begin(),group.end());
+        EONSIM_PETSC(physics->initialize(v.state_preconditioner,groups,{0,2}));
+        EONSIM_PETSC(physics->attach(pc));EONSIM_PETSC(KSPGMRESSetRestart(k.get(),100));
+    }else{EONSIM_PETSC(PCSetType(pc,PCLU));EONSIM_PETSC(PCFactorSetMatSolverType(pc,MATSOLVERMUMPS));}
+    EONSIM_PETSC(KSPSetTolerances(k.get(),1e-11,1e-12,PETSC_DEFAULT,physics?700:300));EONSIM_PETSC(KSPSetErrorIfNotConverged(k.get(),PETSC_TRUE));return k;
 }
 inline eonopt::PetscImplicitTransition ops(const FsiStageLinearizationView& v,KSP k){
     const auto& h=*v.history;return {k,h.residual_history,h.residual_parameters,h.endpoint_stage,h.endpoint_history,h.endpoint_parameters};
@@ -82,7 +92,7 @@ struct Result {
 };
 inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& root,
         std::size_t stride,const Objective& cost,const std::vector<double>& dp,bool gradient,bool tangent=false,
-        const std::function<void(const FsiStageLinearizationView&)>& audit={},bool regenerate=false){
+        const std::function<void(const FsiStageLinearizationView&)>& audit={},bool regenerate=false,bool physical_pc=false){
     fresh_directory(comm,root);
     Result r;V prior,direction_p,carry;
     c.checkpoint=gradient?root/"native":fs::path{};c.fsi.checkpoint_interval=static_cast<int>(stride);
@@ -104,7 +114,7 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
             }
             if(tangent){
                 auto dq=duplicate(v.stage),next=duplicate(v.history->after),jq=duplicate(v.stage),jh=duplicate(v.history->after);
-                auto k=solver(v);EONSIM_PETSC(eonopt::implicit_transition_tangent(ops(v,k.get()),prior.get(),direction_p.get(),dq.get(),next.get(),&r.linear));
+                eonopt::PetscCoupledSweepPC physics;auto k=solver(v,physical_pc?&physics:nullptr);EONSIM_PETSC(eonopt::implicit_transition_tangent(ops(v,k.get()),prior.get(),direction_p.get(),dq.get(),next.get(),&r.linear));
                 cost(v,jq.get(),jh.get());r.tangent+=dot(jq.get(),dq.get())+dot(jh.get(),next.get());prior=std::move(next);
             }
         }
@@ -127,7 +137,7 @@ inline Result run(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::pat
             gate(error<1e-8,"replayed stage or endpoint differs from forward disk snapshot");r.max_replay_error=std::max(r.max_replay_error,error);
             if(seen==task.target_step){
                 auto jq=duplicate(v.stage),jh=duplicate(v.history->after),jp=duplicate(r.gradient.get()),old=duplicate(carry.get());
-                cost(v,jq.get(),jh.get());auto k=solver(v);
+                cost(v,jq.get(),jh.get());eonopt::PetscCoupledSweepPC physics;auto k=solver(v,physical_pc?&physics:nullptr);
                 EONSIM_PETSC(eonopt::implicit_transition_reverse(ops(v,k.get()),jq.get(),jh.get(),jp.get(),carry.get(),old.get(),r.gradient.get(),&r.linear));
                 carry=std::move(old);consumed=true;
             }
