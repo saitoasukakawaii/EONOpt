@@ -127,3 +127,9 @@ foreach(scheme bdf2 alpha)
 endforeach()
 add_test(NAME fsi_owned_history_bdf2_mpi4 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 4 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-history-bdf2-mpi4" bdf2 ${MPIEXEC_POSTFLAGS})
 set_tests_properties(fsi_owned_history_bdf2_mpi4 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 480)
+
+# Distinct regularized inverse in full cell coordinates and four axial controls.
+foreach(mode inverse-cell inverse-basis)
+  add_test(NAME fsi_owned_${mode}_mpi2 COMMAND "${MPIEXEC_EXECUTABLE}" ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:eonopt_fsi_owned_history> "${CMAKE_CURRENT_BINARY_DIR}/action-refined-input/case.yaml" "${CMAKE_CURRENT_BINARY_DIR}/owned-${mode}-mpi2" ${mode} ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(fsi_owned_${mode}_mpi2 PROPERTIES FIXTURES_REQUIRED action_refined TIMEOUT 600)
+endforeach()
