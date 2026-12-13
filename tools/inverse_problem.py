@@ -11,7 +11,8 @@ import math
 from pathlib import Path
 import sys
 from calibration import calibrate, solve, dot
-from eonopt_run import read_json, write_json, run, numeric, file_digest
+from eonopt_run import read_json, write_json, run, numeric, file_digest, request, canonical, digest
+from slurm_campaign import exclusive
 
 
 def check(ok, message):
@@ -102,12 +103,22 @@ def posterior(columns, prior_sd):
             "scope": "local unconstrained Gaussian approximation; not a truncated or nonlinear posterior"}
 
 
-def execute(problem, root, evaluator=run):
+def execute(problem, root):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    with exclusive(root):
+        return _execute(problem, root)
+
+
+def _execute(problem, root):
     manifest_path = root / "problem_identity.json"
+    def static_request(e, x):
+        req, _ = request(e["spec"], list(x))
+        payload = dict(req);payload.pop("parameters")
+        return req, digest(canonical(payload))
+    frozen = {e["name"]: static_request(e, problem["initial"])[1] for e in problem["experiments"]}
     identity = {"problem_sha256": problem["sha256"], "specs": {
-        e["name"]: e["spec_sha256"] for e in problem["experiments"]}}
+        e["name"]: e["spec_sha256"] for e in problem["experiments"]}, "runtime_material": frozen}
     if manifest_path.exists():
         check(read_json(manifest_path) == identity, "inverse configuration changed; create new run root")
     else:
@@ -118,7 +129,10 @@ def execute(problem, root, evaluator=run):
     def evaluate(x, experiments, purpose):
         output = []
         for e in experiments:
-            rec = evaluator(e["spec"], list(x), root / "evaluations")
+            req, key = static_request(e, x)
+            check(key == frozen[e["name"]], "solver material changed during calibration")
+            rec = run(e["spec"], list(x), root / "evaluations")
+            check(rec["key"] == digest(canonical(req)), "evaluation identity changed during staging")
             predicted = numeric(rec["responses"], len(e["observed"]))
             weighted = [(a-b)/s for a,b,s in zip(predicted,e["observed"],e["sigma"])]
             check(all(finite(v) for v in weighted), "nonfinite weighted residual")
@@ -149,6 +163,9 @@ def execute(problem, root, evaluator=run):
         check(b[j] > a[j], "unrepresentable FD step")
         columns.append([(v-w)/(b[j]-a[j]) for w,v in zip(ya,yb)])
     covariance = posterior(columns, problem["sd"])
+    # Verify the report has not silently redefined any experiment.
+    check(file_digest(problem["path"]) == problem["sha256"] and all(
+        file_digest(e["spec_path"]) == e["spec_sha256"] for e in problem["experiments"]), "configuration changed during inverse")
     result = {"schema": 1, "names": problem["names"], "initial": x0, "calibration": result,
               "data_objective_initial": .5*dot(initial_data,initial_data), "data_objective_final": .5*dot(final_data,final_data),
               "holdout_initial": .5*dot(initial_holdout,initial_holdout), "holdout_final": .5*dot(final_holdout,final_holdout),
