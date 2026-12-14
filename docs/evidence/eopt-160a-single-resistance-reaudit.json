@@ -1,0 +1,41 @@
+{
+  "schema": "eonopt.archived-native-reaudit.v1",
+  "scope": "Independent offline conservation and receipt audit of previously qualified synthetic single-resistance 0D-1D archive; not a fresh solver run or production qualification",
+  "source": {
+    "pr": 33,
+    "workflow_run": 49273205187,
+    "artifact_id": 16746150012,
+    "artifact_sha256": "36d990c81315176a5b2e19c23fe8e779b135c728f841b641a5e713a9aa297380"
+  },
+  "audit_blobs": {
+    "conservation": "c3283ff3fa889dc49ee8c71ce101c779d9f72404",
+    "conservation_tests": "5756885443f09042ac452e514c8c3d2fd8ee214e",
+    "inverse": "abc073ed2a10b5f5da2e934b19dd47e8aeda4d5f",
+    "inverse_tests": "5041565abfd6a69e760179ff172a3439d78d2e0d"
+  },
+  "local_regression_methods": {
+    "conservation": 6,
+    "inverse_receipt": 4,
+    "passed": 10
+  },
+  "raw_native_cases": 18,
+  "reference_cases": 2,
+  "inverse_unique_cases": 16,
+  "verified_receipts": 18,
+  "new_native_solver_calls": 0,
+  "all_archived_native_file_hashes_match": true,
+  "relocated_inverse_audit_matches_original": true,
+  "original_problem_bytes_unchanged": true,
+  "max_inventory_residual_m3": 3.6168472283881135e-22,
+  "max_junction_residual_m3": 9.293949320713174e-17,
+  "max_abs_global_budget_m3": 1.2069633358191725e-16,
+  "training_initial": 91.27571121711229,
+  "training_final": 7.30267782962838e-9,
+  "holdout_initial": 302.58225343695716,
+  "holdout_final": 2.4190174348765756e-8,
+  "recovered": 0.13999963486569672,
+  "data_rank": 1,
+  "projected_gradient": 5.310484745946198e-8,
+  "posterior_inverse_error": 0,
+  "production_release_approved": false
+}

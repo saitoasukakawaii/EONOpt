@@ -35,9 +35,23 @@ path is needed for these offline checks. Hashes are not signatures.
 
 Six standalone conservation regression methods ran locally, with
 exact Git blobs c3283ff3fa889dc49ee8c71ce101c779d9f72404 (source)
-and 5756885443f09042ac452e514c8c3d2fd8ee214e (test). The full
-relocated coupled evidence gate and additional receipt tests still
-require actual CI/artifacts. No historical physical simulation rerun.
+and 5756885443f09042ac452e514c8c3d2fd8ee214e (test). The relocated inverse receipt audit also passed all four regression
+methods with exact source/test blobs
+abc073ed2a10b5f5da2e934b19dd47e8aeda4d5f /
+5041565abfd6a69e760179ff172a3439d78d2e0d.
+
+The prior successful single-resistance CI archive (run 49273205187,
+artifact 16746150012) was actually downloaded and re-audited locally
+without executing archived programs or launching a native solver.
+All 18 native cases (2 reference plus 16 inverse evaluations) passed
+raw SHA-256 and independent conservation replay; the relocated
+receipt audit matched the original audit exactly, with 18 verified
+receipts, 16 unique evaluations, data rank 1, projected gradient
+5.310484745946198e-08 and covariance inverse residual 0. The exact
+artifact SHA-256 and measured maxima are recorded in the companion
+receipt at docs/evidence/eopt-160a-single-resistance-reaudit.json. This does not establish the new two-parameter case or
+complete same-source release gate; both still require their own CI.
+No historical physical simulation rerun.
 
 An emitted qualification receipt marks only the declared synthetic scope.
 production_release_approved is deliberately false. Actual GUI frontend
