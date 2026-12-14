@@ -515,3 +515,35 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME gui_workflow_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_workflow.py)
 endif()
+
+# Unit-factor pullback is independent of optional native dependencies.
+if(BUILD_TESTING)
+  add_executable(eonopt_physical_unit_map_tests tests/test_physical_unit_map.cpp)
+  target_link_libraries(eonopt_physical_unit_map_tests PRIVATE EONOpt::core)
+  add_test(NAME physical_unit_map COMMAND eonopt_physical_unit_map_tests)
+endif()
+
+# EOPT-158C: physical MAP and data-only information from accepted snapshots.
+if(BUILD_TESTING)
+  add_executable(eonopt_physical_prior_tests tests/test_physical_prior_joint.cpp)
+  target_link_libraries(eonopt_physical_prior_tests PRIVATE EONOpt::core)
+  add_test(NAME physical_prior_joint COMMAND eonopt_physical_prior_tests)
+endif()
+
+# EOPT-158D/E: bound native task and independent report algebra audit.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/native_periodic_task.py tools/native_periodic_audit.py tools/native_periodic_sample.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/native_periodic_task.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME native_periodic_task_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_periodic_task.py)
+endif()
+
+# EOPT-160: offline qualification receipt contract.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/release_qualification.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/release_qualification.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME release_qualification_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_qualification.py)
+endif()

@@ -14,6 +14,7 @@ REQUEST_LIMIT = 1024 * 1024
 VIEW_LIMIT = 64 * 1024 * 1024
 PROVIDERS = {
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
+    'native-periodic': ('native_periodic_task', 'eonopt.native-periodic-view.v1'),
     'sensitivity': ('sensitivity_view', 'eonopt.sensitivity-view.v1'),
     'joint-periodic': ('joint_periodic_view', 'eonopt.joint-periodic-view.v1'),
 }
@@ -76,7 +77,7 @@ def resolve_request(request_path, output):
         require(p != out and (not directory or p not in out.parents), 'output inside or aliases evidence')
         return p
 
-    if kind == 'inverse-task':
+    if kind in ('inverse-task','native-periodic'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
     if kind == 'joint-periodic':
@@ -97,7 +98,7 @@ def resolve_request(request_path, output):
 
 def audit_payload(kind, args):
     module = provider(kind)
-    if kind == 'inverse-task':
+    if kind in ('inverse-task','native-periodic'):
         return module.build(args['root'])
     if kind == 'joint-periodic':
         return module.build(module.audit.bounded(args['summary']), module.audit.bounded(args['rows']))

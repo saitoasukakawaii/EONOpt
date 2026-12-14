@@ -1,0 +1,72 @@
+name: EONOpt archived evidence qualification
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact tested source commit (checkout SHA in both CI artifacts)
+        required: true
+        type: string
+      core_run_id:
+        description: Successful EONOpt verification run ID
+        required: true
+        type: string
+      multi_run_id:
+        description: Successful native coupled multi-parameter inverse run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archived-qualification:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check supplied run IDs and conclusions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CORE_RUN: ${{ inputs.core_run_id }}
+          MULTI_RUN: ${{ inputs.multi_run_id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          python3 - <<'PY'
+          import json,os,re,subprocess
+          assert re.fullmatch('[0-9a-f]{40}',os.environ['SOURCE_SHA'])
+          for env,name in [('CORE_RUN','EONOpt verification'),('MULTI_RUN','EONOpt native coupled multi-parameter inverse')]:
+              run=os.environ[env]
+              assert re.fullmatch('[0-9]+',run)
+              data=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['REPO']}/actions/runs/{run}"]))
+              assert data['name']==name and data['status']=='completed' and data['conclusion']=='success'
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.core_run_id }}
+          name: cross-repository-acceptance
+          path: evidence/core
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.core_run_id }}
+          name: native-cardio-periodic-inverse-evidence
+          path: evidence/periodic
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.multi_run_id }}
+          name: native-coupled-multi-inverse-evidence
+          path: evidence/multi
+      - name: Recompute qualification without dispatching solvers
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 tools/release_qualification.py --source-sha "$SOURCE_SHA" --core-report evidence/core/cross-repository-acceptance.json --periodic-root evidence/periodic/native-json-evidence --multi-root evidence/multi --output qualification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-release-qualification
+          path: qualification.json
