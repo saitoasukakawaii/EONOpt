@@ -61,6 +61,7 @@ def main():
         gate("Recovered" in (work/"view.html").read_text(),"installed viewer missing")
         invoke("slurm_campaign.py","--help")
         invoke("slurm_rank_probe.py","--help")
+        invoke("inverse_task.py","--help")
         print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
 
 
