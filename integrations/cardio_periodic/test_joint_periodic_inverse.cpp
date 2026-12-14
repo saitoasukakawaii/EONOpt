@@ -109,7 +109,7 @@ double verify_actions(const opt::ScaledJointProblem& p,const Vector& physical,
 }
 }
 int main(int argc,char** argv)try{
-    gate(argc==2,"usage: test_joint_periodic_inverse report.csv");
+    gate(argc==3,"usage: test_joint_periodic_inverse report.csv rows.csv");
     std::size_t training_calls=0,holdout_calls=0;
     std::vector<opt::JointExperiment> experiments;
     for(const auto& c:cases){
@@ -221,6 +221,34 @@ int main(int argc,char** argv)try{
     const auto actual_held=held.residual();
     gate(actual_held.size()==ref_held.size(),"holdout residual count");
     for(std::size_t i=0;i<ref_held.size();++i)near(actual_held[i],ref_held[i],1e-7,"independent heldout");
+    // Export the already evaluated snapshots. No additional native model
+    // calls and no synthetic residual for a prospective observation.
+    std::ofstream rows(argv[2]);gate(bool(rows),"Cannot write joint periodic rows");
+    rows<<std::setprecision(17)<<"case,index,weighted_residual,j_R,j_PA,j_PB\n";
+    const auto write_rows=[&](const std::string& name,const Matrix& jac,const Vector* residual){
+        gate(!residual||residual->size()==jac.size(),"Evidence residual layout");
+        for(std::size_t i=0;i<jac.size();++i){
+            gate(jac[i].size()==truth.size(),"Evidence Jacobian layout");
+            rows<<name<<','<<i<<',';
+            if(residual)rows<<(*residual)[i];
+            for(double v:jac[i])rows<<','<<v;
+            rows<<'\n';
+        }
+    };
+    const auto write_snapshot=[&](const std::string& name,const opt::JointLinearization& lin){
+        Matrix jac(lin.rows(),Vector(truth.size()));
+        for(std::size_t j=0;j<truth.size();++j){
+            Vector direction(truth.size());direction[j]=1.;
+            const auto col=lin.apply(direction);
+            for(std::size_t i=0;i<lin.rows();++i)jac[i][j]=col[i];
+        }
+        const auto residual=lin.residual();
+        write_rows(name,jac,&residual);
+    };
+    write_snapshot("train_initial",start);write_snapshot("train_final",final);
+    write_snapshot("holdout_initial",held_start);write_snapshot("holdout_final",held);
+    for(const auto& candidate:blocks.candidates)write_rows(candidate.name,candidate.jacobian,nullptr);
+    rows.close();gate(bool(rows),"Joint periodic evidence rows write failure");
     std::ofstream raw(argv[1]);gate(bool(raw),"Cannot write joint periodic report");
     raw<<std::setprecision(17)<<"parameter,initial,truth,recovered\n";
     for(std::size_t j=0;j<truth.size();++j)
@@ -240,10 +268,16 @@ int main(int argc,char** argv)try{
     }
     raw<<"prospective_model_calls,"<<prospective_calls<<"\nprospective_spent,"<<design.spent
        <<"\nprospective_max_scaled_jacobian_error,"<<design_fd_error<<'\n';
-    for(std::size_t i=0;i<design.selected.size();++i)
+    for(std::size_t i=0;i<design.selected.size();++i){
+        gate(design.selected[i].logdet_gain.has_value(),"Expected full-rank information gain");
         raw<<"prospective_selected_"<<i<<','<<proposed[design.selected[i].index].name<<'\n';
-    for(std::size_t i=0;i<truth.size();++i)
+        raw<<"prospective_gain_"<<i<<','<<*design.selected[i].logdet_gain<<'\n';
+    }
+    for(std::size_t i=0;i<truth.size();++i){
         raw<<"prospective_physical_sd_"<<i<<','<<planned.physical_standard_deviation[i]<<'\n';
+        for(std::size_t j=0;j<truth.size();++j)
+            raw<<"prospective_physical_cov_"<<i<<'_'<<j<<','<<planned.physical_covariance[i][j]<<'\n';
+    }
     std::cout<<std::setprecision(17)<<"EOPT_PROSPECTIVE selected "<<design.selected[0].index<<','
              <<design.selected[1].index<<" calls "<<prospective_calls<<" cost "<<design.spent
              <<" max_fd "<<design_fd_error<<" planned_sd "<<planned.physical_standard_deviation[0]<<','

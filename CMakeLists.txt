@@ -443,3 +443,7 @@ if(BUILD_TESTING)
   target_link_libraries(eonopt_prospective_experiment_tests PRIVATE EONOpt::core)
   add_test(NAME prospective_experiments COMMAND eonopt_prospective_experiment_tests)
 endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME joint_periodic_audit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integrations/cardio_periodic/test_audit_joint_periodic.py)
+endif()
