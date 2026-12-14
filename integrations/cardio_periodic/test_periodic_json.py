@@ -2,6 +2,8 @@
 import copy
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -91,6 +93,7 @@ class JsonDriver(unittest.TestCase):
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
         import native_periodic_task as task
         import gui_view as gui
+        archive=Path(os.environ['EONOPT_NATIVE_PERIODIC_EVIDENCE']).resolve() if 'EONOPT_NATIVE_PERIODIC_EVIDENCE' in os.environ else None
         with tempfile.TemporaryDirectory(prefix='native periodic task ') as d:
             root=Path(d);path=root/'request.json';path.write_text(json.dumps(request))
             plan=task.preview(path,EXE)
@@ -104,6 +107,9 @@ class JsonDriver(unittest.TestCase):
             gui.publish(root/'view.json',view)
             self.assertEqual(gui.verify(view_request,root/'view.json'),view)
             self.assertEqual(view['payload']['result'],v)
+            if archive is not None:
+                archive.mkdir(exist_ok=False)
+                shutil.copytree(root,archive/'fit')
         self.assertEqual(v['status'],'stationary')
         self.assertEqual(v['data_rank'],1)
         self.assertEqual(v['augmented_rank'],1)
@@ -125,6 +131,11 @@ class JsonDriver(unittest.TestCase):
             s=json.loads((root/'cache'/receipt['key']/receipt['attempt']/'sample-report.json').read_text())
             self.assertEqual(s['training_model_callbacks'],1)
             self.assertEqual(s['holdout_model_callbacks'],0)
+            if archive is not None:
+                shutil.copytree(root,archive/'sample')
+                identity={'source_sha':os.environ['GITHUB_SHA'],'runner_sha256':spec['identity']['solver_revision'],
+                          'task_sha256':plan['task_sha256'],'sample_key':receipt['key']}
+                (archive/'identity.json').write_bytes(gui.canonical(identity)+b'\n')
         request['parameters'][0]['prior_sd']=0.
         self.assertNotEqual(self.invoke('validate',request).returncode,0)
 
