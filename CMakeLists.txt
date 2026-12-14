@@ -425,3 +425,12 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME inverse_task_controller COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inverse_task.py)
   add_test(NAME inverse_task_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inverse_task_integration.py)
 endif()
+
+# EOPT-155D: audited external inverse task GUI projection.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/inverse_task_view.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/inverse_task_view.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME inverse_task_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inverse_task_view.py)
+endif()

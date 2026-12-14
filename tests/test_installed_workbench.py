@@ -63,6 +63,7 @@ def main():
         invoke("slurm_rank_probe.py","--help")
         invoke("inverse_task.py","--help")
         invoke("sensitivity_view.py","--help")
+        invoke("inverse_task_view.py","--help")
         print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
 
 
