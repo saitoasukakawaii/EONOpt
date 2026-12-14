@@ -558,3 +558,12 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME unified_gui_task COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_task.py)
 endif()
+
+# EOPT-162A1: persistent approved local sensitivity tasks.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/sensitivity_task.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/sensitivity_task.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME persistent_sensitivity_task COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sensitivity_task.py $<TARGET_FILE:eonopt_cli>)
+endif()

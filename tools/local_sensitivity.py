@@ -52,7 +52,7 @@ def failure_kind(exc):
     return 'execution_or_integrity_error'
 
 
-def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1):
+def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1, *, expected_batch_sha256=None):
     """One controller per shard directory. Preserve each accepted group immediately."""
     require(type(workers) is int and 1 <= workers <= MAX_WORKERS, 'invalid worker count')
     root = Path(root).resolve()
@@ -73,6 +73,9 @@ def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1):
                 'response order mismatch')
         paths = batches.shard_paths([], folder)
         batch = batches.pending(manifest, plan, collection.read_shards(paths), size, index)
+        if expected_batch_sha256 is not None:
+            require(batch['batch_sha256'] == expected_batch_sha256,
+                    'approved pending batch changed; no dispatch')
         groups = {}
         for row in batch['rows']:
             req = request_for(invariant, manifest['parameters'], row['point'])

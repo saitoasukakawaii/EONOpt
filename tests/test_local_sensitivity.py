@@ -117,6 +117,14 @@ class LocalExecutionTests(unittest.TestCase):
         self.assertEqual(self.attempts(), 0)
         self.assertEqual(list(self.shards.iterdir()), [])
 
+    def test_expected_batch_digest_checked_inside_execution_lock(self):
+        with patch.object(local.runner,'run',side_effect=AssertionError('unexpected dispatch')):
+            with self.assertRaisesRegex(ValueError,'approved pending batch changed'):
+                local.execute(self.spec,self.m,self.p,self.root,self.shards,6,0,
+                              workers=2,expected_batch_sha256='0'*64)
+        self.assertEqual(self.attempts(),0)
+        self.assertEqual(list(self.shards.iterdir()),[])
+
     def test_cli_identity(self):
         m, spec = self.path / 'm.json', self.path / 'spec.json'
         dr.atomic_json(m, self.m)
