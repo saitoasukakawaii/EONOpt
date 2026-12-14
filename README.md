@@ -85,3 +85,5 @@ The [Slurm sensitivity controller](docs/slurm_sensitivity.md) binds pending nati
 Independent offline sensitivity statistics audit: [EOPT-136–138](docs/sensitivity_audit.md). Reconstruct Morris/Jansen indices from trusted design geometry and shards without calling the native CLI; reject a rehashed but numerically incorrect delivery.
 
 Offline [sampling uncertainty and convergence diagnostics](docs/sensitivity_sampling.md) (EOPT-139–141): paired-block/trajectory percentile intervals, nested-prefix estimates and audited report identities, without extra physical evaluations.
+
+[EOPT-142–143: checked nested design growth](docs/sensitivity_extension.md) extends a complete audited campaign, preserving old deterministic responses with verified row remapping and explicit additional-row budgets.
