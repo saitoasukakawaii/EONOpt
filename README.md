@@ -30,3 +30,7 @@ Keep large solver results on the compute server. Reuse previously accepted solve
 - `tools/dakota_smoke.py` and `tools/fsi_inverse.py`: actual executable integration benchmarks.
 
 See the [acceptance ledger](docs/roadmap.md) for explicit limitations. Real Slurm access and production-scale coupled FSI adjoint verification require an appropriate compute environment.
+
+### External native-model sensitivity design
+
+`eonopt_cli morris-design SPACE TRAJECTORIES SEED LEVELS` emits physical coordinates in native Morris trajectory order. Evaluate those rows in the same order, then pass one finite scalar per row in a text file to `eonopt_cli morris-index SPACE TRAJECTORIES SEED LEVELS VALUES`. The same EONOpt `morris` kernel generates and replays the trajectories; the latter reports signed mean, mean absolute elementary effect and sample standard deviation. Use the same immutable space, seed, level and trajectory count for both commands. Existing `sobol-design`/`sobol-index` provide Jansen first/total effects. The CLI itself does not invoke an external solver.
