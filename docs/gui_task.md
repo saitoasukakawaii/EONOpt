@@ -57,3 +57,32 @@ prepare/run/verify/view of the adapter, with parity against the ordinary
 GUI envelope and the unchanged numerical KKT/physical oracle gates. The
 original archived evidence layout is preserved; the operator descriptor
 is not part of portable archives. No extra fit is added by this test.
+
+## EOPT-162A2 — persistent local sensitivity through the same GUI adapter
+
+A third kind, local-sensitivity, uses a trusted descriptor:
+
+    {"schema":"eonopt.gui-task-descriptor.v1","kind":"local-sensitivity",
+     "task_id":"study","root":"/absolute/study",
+     "config":"/absolute/sensitivity-config.json",
+     "approval_sha256":"APPROVED_SENSITIVITY_TASK_SHA256","max_total_row_requests":10000}
+
+The ID and cap must match the sensitivity configuration. Approval is the
+task_sha256 from sensitivity_task.py preview. Do not supply the inverse
+max_total_model_callbacks field. Status carries budget.unit=row_requests,
+progress (method, expected/accepted/missing rows, pending batch indices
+and digests), and the underlying status digest. The separate inverse
+budget contract remains unchanged; capabilities identifies its units.
+Sensitivity stationarity and termination_reason are null, not optimizer
+convergence claims. Use the common status/action CLI, with explicit
+--batch-index INDEX for run-batch only. Prepare never launches a physical
+worker. Partial failure returns a batch_report; refresh and explicitly
+select an eligible missing interval, never auto-retry. Once complete,
+finalize returns the existing independently audited sensitivity view.
+Verify/view do not dispatch physical workers. Both adapter and backend
+status tokens must match; original source/config/approval and reservation
+remain bound. Read-only actions must preserve campaign state and budget.
+A real manufactured local worker and native Morris design exercise the
+same GUI path, including failure, retry, stale actions, budget and
+zero-dispatch finalization/verification in the persistent task CTest.
+This is a backend protocol, not actual browser wiring or Slurm support.

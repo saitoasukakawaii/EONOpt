@@ -16,16 +16,18 @@ import gui_view as gui
 import inverse_task as external
 import inverse_task_view as external_view
 import native_periodic_task as native
+import sensitivity_task as sensitivity
 
 DESCRIPTOR='eonopt.gui-task-descriptor.v1'
 STATUS='eonopt.gui-task-status.v1'
 RESULT='eonopt.gui-task-result.v1'
-COMMON={'schema','kind','task_id','root','approval_sha256','max_total_model_callbacks'}
+COMMON={'schema','kind','task_id','root','approval_sha256'}
 KINDS={
-    'inverse-task':{'config','request','problem'},
-    'native-periodic':{'request','runner','timeout_seconds'},
+    'inverse-task':{'config','request','problem','max_total_model_callbacks'},
+    'native-periodic':{'request','runner','timeout_seconds','max_total_model_callbacks'},
+    'local-sensitivity':{'config','max_total_row_requests'},
 }
-ACTIONS=('prepare','run','retry','recover-audit','verify','view')
+ACTIONS=('prepare','run','retry','recover-audit','verify','view','run-batch','finalize')
 
 
 def require(ok,msg):
@@ -60,9 +62,12 @@ def descriptor(path):
             set(d)==COMMON|KINDS[d['kind']],'invalid task descriptor')
     require(isinstance(d['task_id'],str) and re.fullmatch(r'[A-Za-z0-9_-]{1,48}',d['task_id']) and
             approved_hash(d['approval_sha256']),'invalid task ID or approval digest')
-    cap=d['max_total_model_callbacks']
-    require(type(cap) is int and 0<cap<=100000000,'invalid explicit callback cap')
-    file_keys=('config','request','problem') if d['kind']=='inverse-task' else ('request','runner')
+    kind=d['kind']
+    cap=d['max_total_row_requests' if kind=='local-sensitivity' else 'max_total_model_callbacks']
+    require(type(cap) is int and 0<cap<=100000000,'invalid explicit task budget cap')
+    file_keys={'inverse-task':('config','request','problem'),
+               'native-periodic':('request','runner'),
+               'local-sensitivity':('config',)}[kind]
     files={k:local_path(d[k]) for k in file_keys}
     root=local_path(d['root'],True)
     require(len(set(files.values()))==len(files) and path not in files.values() and
@@ -75,7 +80,22 @@ def descriptor(path):
         budgets=[request[k] for k in ('training_budget','holdout_budget')]
         require(all(type(x) is int and x>0 for x in budgets) and sum(budgets)==cap,
                 'native single-attempt cap must equal request budgets')
-    return dict(d,**files,root=root,descriptor_path=path,descriptor_sha256=before)
+    value=dict(d,**files,root=root,descriptor_path=path,descriptor_sha256=before)
+    if kind=='local-sensitivity':
+        config_sha=external.sha(files['config'])
+        cfg=gui.read(files['config'],gui.REQUEST_LIMIT)
+        require(isinstance(cfg,dict) and cfg.get('schema')==sensitivity.CONFIG and
+                set(cfg)=={'schema','task_id','batch_size','workers','max_total_row_requests',*sensitivity.FILES} and
+                cfg['task_id']==d['task_id'] and cfg['max_total_row_requests']==cap and
+                type(cfg['max_total_row_requests']) is int,
+                'sensitivity descriptor/config identity mismatch')
+        inputs=[local_path(cfg[k]) for k in sensitivity.FILES]
+        require(len(set(inputs))==len(inputs) and path not in inputs and files['config'] not in inputs and
+                all(root!=p and root not in p.parents for p in inputs),
+                'sensitivity root or descriptor aliases a source')
+        require(external.sha(files['config'])==config_sha,'sensitivity config changed during read')
+        value['config_sha256']=config_sha
+    return value
 
 
 def lock_path(d):
@@ -103,6 +123,8 @@ def unchanged(d):
     require(external.sha(d['descriptor_path'])==d['descriptor_sha256'] and
             not d['root'].is_symlink() and d['root'].resolve()==d['root'],
             'registered descriptor or task root changed')
+    if d['kind']=='local-sensitivity':
+        require(external.sha(d['config'])==d['config_sha256'],'registered sensitivity config changed')
 
 
 def match_file(path,expected):
@@ -165,7 +187,48 @@ def bound_native(d):
         'can_reserve':used==0},recoverable,stationary,reason
 
 
+def sensitivity_snapshot(d,own_lock=False):
+    """Normalize the sensitivity status without conflating budget units."""
+    unchanged(d)
+    root=d['root'];cap=d['max_total_row_requests']
+    observed=None;task=None
+    if not root.exists():
+        phase='not_prepared';attempt=0;actions=['prepare']
+        budget={'cap':cap,'reserved':0,'remaining':cap,
+                'accounting':'pending row request upper bound; no refunds'}
+        progress=None
+    else:
+        task=external.verify(external.read(root/'task.json'),'task_sha256')
+        require(task['schema']==sensitivity.TASK and task['task_sha256']==d['approval_sha256'] and
+                task['config_sha256']==d['config_sha256'] and task['task_id']==d['task_id'] and
+                task['max_total_row_requests']==cap,'prepared sensitivity task differs from approved descriptor')
+        observed=sensitivity.status(root)
+        external.verify(observed,'status_sha256')
+        require(observed['schema']==sensitivity.STATUS and observed['kind']=='local-sensitivity' and
+                observed['task_id']==d['task_id'] and observed['task_sha256']==task['task_sha256'] and
+                observed['budget']['cap']==cap,'sensitivity status identity mismatch')
+        phase=observed['status'];attempt=observed['attempt'];budget=dict(observed['budget'])
+        actions=list(observed['allowed_actions'])
+        progress={k:observed[k] for k in ('method','expected_rows','accepted_rows','missing_rows',
+                                           'pending_batches','shards_sha256')}
+    if not own_lock and lock_path(d).exists():
+        phase='locked';actions=[]
+    budget['unit']='row_requests'
+    body={'schema':STATUS,'kind':d['kind'],'task_id':d['task_id'],
+          'descriptor_sha256':d['descriptor_sha256'],'approval_sha256':d['approval_sha256'],
+          'config_sha256':d['config_sha256'],
+          'task_sha256':None if task is None else task['task_sha256'],
+          'state_sha256':None if observed is None else observed['state_sha256'],
+          'backend_status_sha256':None if observed is None else observed['status_sha256'],
+          'status':phase,'attempt':attempt,'budget':budget,'allowed_actions':actions,
+          'stationary':None,'termination_reason':None,'progress':progress,
+          'scope':'quick local sensitivity status; reservations are row requests, not physical launches or statistical convergence'}
+    return external.seal(body,'status_sha256')
+
+
 def snapshot(d,own_lock=False):
+    if d['kind']=='local-sensitivity':
+        return sensitivity_snapshot(d,own_lock)
     unchanged(d)
     cap=d['max_total_model_callbacks']
     if not d['root'].exists():
@@ -202,13 +265,67 @@ def status(path):
     return snapshot(descriptor(path))
 
 
-def operate(path,action,expected_status_sha256):
-    require(action in ACTIONS and approved_hash(expected_status_sha256),'invalid action or status approval')
+def operate_sensitivity(d,action,before,index):
+    root=d['root'];batch_report=None;payload=None
+    if action=='prepare':
+        sensitivity.prepare(d['config'],root,d['approval_sha256'])
+        after=snapshot(d,own_lock=True)
+        require(after['status']=='prepared' and after['attempt']==0 and
+                after['budget']['reserved']==0 and after['progress']['accepted_rows']==0,
+                'sensitivity prepare state mismatch')
+    else:
+        # Use the original backend status token. The underlying controller
+        # rechecks it under its own lock before any reservation or dispatch.
+        result=sensitivity.operate(root,action,before['backend_status_sha256'],index)
+        external.verify(result,'result_sha256')
+        require(result['schema']=='eonopt.sensitivity-task-result.v1' and result['action']==action,
+                'sensitivity action result identity mismatch')
+        after=snapshot(d,own_lock=True)
+        require(result['status']['status_sha256']==after['backend_status_sha256'],
+                'sensitivity status changed after action')
+        if action=='run-batch':
+            matches=[b for b in before['progress']['pending_batches'] if b['index']==index and b['can_reserve']]
+            require(len(matches)==1,'batch absent or reservation exhausted')
+            batch_report=result['payload']
+            require(batch_report['batch_sha256']==matches[0]['batch_sha256'] and
+                    after['attempt']==before['attempt']+1 and
+                    after['budget']['reserved']==before['budget']['reserved']+matches[0]['missing_rows'] and
+                    after['progress']['accepted_rows']==before['progress']['accepted_rows']+batch_report['accepted_rows'],
+                    'sensitivity batch accounting mismatch')
+        else:
+            require(after['attempt']==before['attempt'] and after['budget']==before['budget'] and
+                    after['progress']==before['progress'],'statistical audit changed campaign reservation or responses')
+            if action=='finalize':
+                require(after['status']=='finalized','sensitivity finalization state mismatch')
+            else:
+                require(after==before,'sensitivity task changed during read-only audit')
+            if action in ('finalize','view'):
+                payload=result['payload']
+                external.verify(payload,'envelope_sha256')
+                require(payload['schema']==gui.SCHEMA and payload['kind']=='sensitivity' and
+                        payload['payload']['design']['method']==after['progress']['method'] and
+                        payload['payload']['design']['row_count']==after['progress']['expected_rows'],
+                        'sensitivity view identity mismatch')
+                external.verify(payload['payload'],'view_sha256')
+            else:
+                require(result['payload'] is None,'unexpected verify payload')
+    body={'schema':RESULT,'action':action,'status':after,'view':payload,'batch_report':batch_report}
+    result=external.seal(body,'result_sha256')
+    require(len(gui.canonical(result))+1<=gui.VIEW_LIMIT,'GUI task response byte limit')
+    return result
+
+
+def operate(path,action,expected_status_sha256,index=None):
+    require(action in ACTIONS and approved_hash(expected_status_sha256) and
+            ((action=='run-batch' and type(index) is int and index>=0) or
+             (action!='run-batch' and index is None)),'invalid action, batch index or status approval')
     d=descriptor(path)
     with adapter_lock(d):
         before=snapshot(d,own_lock=True)
         require(before['status_sha256']==expected_status_sha256,'stale task status; refresh before action')
         require(action in before['allowed_actions'],'task status or reservation blocks requested action')
+        if d['kind']=='local-sensitivity':
+            return operate_sensitivity(d,action,before,index)
         root=d['root'];kind=d['kind'];payload=None
         if action=='prepare':
             if kind=='inverse-task':
@@ -250,7 +367,10 @@ def operate(path,action,expected_status_sha256):
 def capabilities():
     return {'descriptor_schema':DESCRIPTOR,'status_schema':STATUS,'result_schema':RESULT,
             'kinds':sorted(KINDS),'actions':list(ACTIONS),'trusted_local_only':True,
-            'native_retry_in_same_root':False,'supports_background_execution':False}
+            'native_retry_in_same_root':False,'supports_background_execution':False,
+            'budget_units':{'inverse-task':'model_callbacks','native-periodic':'model_callbacks',
+                            'local-sensitivity':'row_requests'},
+            'batch_index_required_for':['run-batch']}
 
 
 def main():
@@ -261,9 +381,10 @@ def main():
     s=sub.add_parser('action');s.add_argument('--descriptor',type=Path,required=True)
     s.add_argument('--action',choices=ACTIONS,required=True)
     s.add_argument('--expected-status-sha256',required=True)
+    s.add_argument('--batch-index',type=int)
     a=parser.parse_args()
     try:
-        value=capabilities() if a.command=='capabilities' else status(a.descriptor) if a.command=='status' else operate(a.descriptor,a.action,a.expected_status_sha256)
+        value=capabilities() if a.command=='capabilities' else status(a.descriptor) if a.command=='status' else operate(a.descriptor,a.action,a.expected_status_sha256,a.batch_index)
         print(gui.canonical(value).decode('ascii'))
     except Exception as exc:
         parser.exit(1,f'error: {exc}\n')

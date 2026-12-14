@@ -12,6 +12,7 @@ import design_receipts as dr
 import local_sensitivity as local
 import eonopt_run as runner
 import sensitivity_task as task
+import gui_task as facade
 
 CLI=Path(sys.argv.pop(1)).resolve(strict=True) if len(sys.argv)>1 else None
 SPACE=b'x 0 1 linear\ny 0 1 linear\n'
@@ -31,7 +32,7 @@ class Persistent(unittest.TestCase):
         self.root=self.path/'job'
         self.config=self.path/'config.json'
 
-    def setup_task(self,method='morris',extra=0,size=4):
+    def setup_task(self,method='morris',extra=0,size=4,prepare=True):
         space=self.path/'space.txt';space.write_bytes(SPACE)
         worker=self.path/'worker.py';worker.write_text(WORKER,encoding='utf-8')
         m=dr.create_manifest(CLI,SPACE,method,2,17,4 if method=='morris' else None)
@@ -51,7 +52,9 @@ class Persistent(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'approved task digest'):
             task.prepare(self.config,self.root,'0'*64)
         self.assertFalse(self.root.exists())
-        task.prepare(self.config,self.root,approval['task_sha256'])
+        if prepare:
+            task.prepare(self.config,self.root,approval['task_sha256'])
+        self.approval=approval
         return m,worker
 
     def action(self,name,index=None,old=None):
@@ -137,6 +140,79 @@ class Persistent(unittest.TestCase):
             result=self.action('finalize')
             self.assertEqual(result['status']['status'],'finalized')
             self.assertEqual(self.attempts(),before)
+
+    def test_unified_gui_sensitivity_lifecycle(self):
+        m,_=self.setup_task('morris',extra=4,prepare=False)
+        descriptor=self.path/'gui-descriptor.json'
+        cfg=task.storage.read(self.config)
+        d={'schema':facade.DESCRIPTOR,'kind':'local-sensitivity','task_id':'test',
+           'root':str(self.root),'config':str(self.config),'approval_sha256':self.approval['task_sha256'],
+           'max_total_row_requests':cfg['max_total_row_requests']}
+        descriptor.write_bytes(facade.gui.canonical(d))
+        def act(action,index=None,old=None):
+            s=facade.status(descriptor) if old is None else old
+            return facade.operate(descriptor,action,s['status_sha256'],index)
+        before=facade.status(descriptor)
+        self.assertEqual(before['allowed_actions'],['prepare'])
+        self.assertEqual(before['budget']['unit'],'row_requests')
+        self.assertIsNone(before['stationary'])
+        self.assertFalse(self.root.exists())
+        # Wrong approval or cross-kind budget never creates a task.
+        descriptor.write_bytes(facade.gui.canonical(dict(d,approval_sha256='0'*64)))
+        with self.assertRaisesRegex(ValueError,'approved task digest'):
+            act('prepare')
+        self.assertFalse(self.root.exists())
+        descriptor.write_bytes(facade.gui.canonical(dict(d,max_total_model_callbacks=10)))
+        with self.assertRaisesRegex(ValueError,'invalid task descriptor'):
+            facade.status(descriptor)
+        descriptor.write_bytes(facade.gui.canonical(d))
+        prepared=act('prepare')['status']
+        self.assertEqual(prepared['allowed_actions'],['run-batch'])
+        self.assertEqual(prepared['progress']['expected_rows'],len(m['row_ids']))
+        with self.assertRaisesRegex(ValueError,'stale task status'):
+            act('run-batch',0,before)
+        for invalid in (None,True,-1):
+            with self.assertRaisesRegex(ValueError,'invalid action'):
+                act('run-batch',invalid)
+        with self.assertRaisesRegex(ValueError,'blocks requested action'):
+            act('run')
+        with facade.adapter_lock(facade.descriptor(descriptor)):
+            self.assertEqual(facade.status(descriptor)['status'],'locked')
+            self.assertEqual(facade.status(descriptor)['allowed_actions'],[])
+        with patch.object(runner,'run',side_effect=RuntimeError('injected worker failure')):
+            failed=act('run-batch',0)
+        self.assertEqual(failed['status']['status'],'batch_failed')
+        self.assertEqual(failed['status']['budget']['reserved'],4)
+        self.assertFalse(failed['batch_report']['complete'])
+        self.assertEqual(failed['status']['progress']['accepted_rows'],0)
+        # Explicitly retry the same missing interval, then the next.
+        first=act('run-batch',0)
+        self.assertTrue(first['batch_report']['complete'])
+        self.assertEqual(first['status']['progress']['accepted_rows'],4)
+        with self.assertRaisesRegex(ValueError,'stale task status'):
+            act('run-batch',1,prepared)
+        self.assertEqual(act('run-batch',1)['status']['status'],'ready_to_finalize')
+        saved=self.attempts()
+        with patch.object(runner,'run',side_effect=AssertionError('unexpected physical dispatch')):
+            finalized=act('finalize')
+            s=finalized['status']
+            self.assertEqual(s['status'],'finalized')
+            self.assertEqual(s['budget']['remaining'],0)
+            self.assertEqual(s['budget']['reserved'],len(m['row_ids'])+4)
+            self.assertEqual(act('verify')['status'],s)
+            self.assertEqual(act('view')['view'],finalized['view'])
+            self.assertEqual(finalized['view']['kind'],'sensitivity')
+            self.assertIsNone(s['stationary'])
+            self.assertEqual(self.attempts(),saved)
+            self.assertNotIn(str(self.path),facade.gui.canonical(s).decode())
+        original=self.config.read_bytes()
+        self.config.write_bytes(original+b'\n')
+        with self.assertRaisesRegex(ValueError,'prepared sensitivity task differs'):
+            facade.status(descriptor)
+        self.config.write_bytes(original)
+        (self.root/'delivery.json').write_text('{}')
+        self.assertEqual(facade.status(descriptor)['status'],'evidence_changed')
+        self.assertEqual(facade.status(descriptor)['allowed_actions'],[])
 
     def test_runtime_drift_rejected_before_reservation(self):
         _,worker=self.setup_task()

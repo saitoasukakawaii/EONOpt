@@ -60,3 +60,9 @@ the approved pending-batch digest; any changed membership fails before
 worker dispatch and does not refund the already reserved upper bound.
 If interruption occurs after the last accepted shard, explicit finalize
 is available directly without retrying a model.
+
+EOPT-162A2 exposes this same controller through gui_task.py with kind
+local-sensitivity. See gui_task.md for the operator descriptor, explicit
+batch-index action and common result envelope. Row reservations remain
+separate from inverse model callback budgets. No additional execution
+engine is introduced.
