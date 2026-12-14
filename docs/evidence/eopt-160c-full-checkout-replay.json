@@ -1,0 +1,179 @@
+{
+  "schema": "eonopt.full-checkout-archived-replay.v1",
+  "review_date": "2026-12-14",
+  "scope": "Independent full-repository Python facade and numerical receipt replay of existing synthetic evidence; no installed-package or actual graphical frontend test in this local replay",
+  "validator_source_sha": "e83db43b3434aa65575410c15d4b84e2339a3ec9",
+  "equivalent_merge_sha": "f1cdee7fe08b22b3d1e0f81fc981b5c95ca41a26",
+  "validator_tree_sha": "e08cbc752eccb7b0cea13c919c8e47094577b670",
+  "native_solver_dispatches": 0,
+  "dispatch_guard": "subprocess.Popen patched to raise throughout facade, receipt, conservation and release qualification calls",
+  "artifact_provenance": [
+    {
+      "artifact_id": 16746150012,
+      "workflow_run": 49273205187,
+      "workflow_url": "https://github.com/saitoasukakawaii/EONOpt/actions/runs/49273205187",
+      "archive_sha256": "36d990c81315176a5b2e19c23fe8e779b135c728f841b641a5e713a9aa297380",
+      "sha256_matches_github_artifact_metadata": true,
+      "file_count": 378,
+      "all_extracted_original_file_hashes_unchanged_after_replay": true
+    },
+    {
+      "artifact_id": 16747873426,
+      "workflow_run": 49278002939,
+      "workflow_url": "https://github.com/saitoasukakawaii/EONOpt/actions/runs/49278002939",
+      "archive_sha256": "a62d1a162667662be6d433b1b502a1b4e5d67375772d982f02015380bf55c3c4",
+      "sha256_matches_github_artifact_metadata": true,
+      "file_count": 960,
+      "all_extracted_original_file_hashes_unchanged_after_replay": true
+    },
+    {
+      "artifact_id": 16754119261,
+      "workflow_run": 49284876328,
+      "workflow_url": "https://github.com/saitoasukakawaii/EONOpt/actions/runs/49284876328",
+      "archive_sha256": "c301d119c34b8e0a4663b468fec5bbce35a112b412b00babcf281d9cb022aed3",
+      "sha256_matches_github_artifact_metadata": true,
+      "file_count": 1,
+      "all_extracted_original_file_hashes_unchanged_after_replay": true
+    },
+    {
+      "artifact_id": 16753837681,
+      "workflow_run": 49284876328,
+      "workflow_url": "https://github.com/saitoasukakawaii/EONOpt/actions/runs/49284876328",
+      "archive_sha256": "b3bf44d0f1e3b9b6946e6c0fa0a04186bf4e7dba4b6ddc95a5dd7a8ef9ea7890",
+      "sha256_matches_github_artifact_metadata": true,
+      "file_count": 29,
+      "all_extracted_original_file_hashes_unchanged_after_replay": true
+    },
+    {
+      "artifact_id": 16752607815,
+      "workflow_run": 49284876346,
+      "workflow_url": "https://github.com/saitoasukakawaii/EONOpt/actions/runs/49284876346",
+      "archive_sha256": "5c4e6a18b04dfe544a9d353b74aa02d0e32f3454dcef11e3c8e60db76a40daae",
+      "sha256_matches_github_artifact_metadata": true,
+      "file_count": 960,
+      "all_extracted_original_file_hashes_unchanged_after_replay": true
+    }
+  ],
+  "original_archive_replays": [
+    {
+      "artifact_id": 16746150012,
+      "validator_sha": "e83db43b3434aa65575410c15d4b84e2339a3ec9",
+      "full_checkout": true,
+      "facade_build_verify": true,
+      "evidence_bytes_unchanged": true,
+      "new_solver_calls": 0,
+      "audit": {
+        "schema": 1,
+        "verified_receipts": 18,
+        "unique_evaluations": 16,
+        "data_rank": 1,
+        "parameter_count": 1,
+        "data_rank_relative_threshold": 1e-08,
+        "scaled_qr_pivots": [
+          52.95702075487415
+        ],
+        "posterior_inverse_error": 0.0,
+        "projected_gradient": 5.310484745946198e-08,
+        "scope": "independent receipt and FD bookkeeping audit; not a coupled adjoint or clinical certificate"
+      },
+      "conservation_cases": 18,
+      "max_inventory_m3": 3.6168472283881135e-22,
+      "max_junction_m3": 9.293949320713174e-17,
+      "multi_gate": null,
+      "envelope_sha256": "a53a74fb84c8a6828d54c2b79a153382738da4077a440b52a4161e5dd5cfbcf9"
+    },
+    {
+      "artifact_id": 16747873426,
+      "validator_sha": "e83db43b3434aa65575410c15d4b84e2339a3ec9",
+      "full_checkout": true,
+      "facade_build_verify": true,
+      "evidence_bytes_unchanged": true,
+      "new_solver_calls": 0,
+      "audit": {
+        "schema": 1,
+        "verified_receipts": 54,
+        "unique_evaluations": 44,
+        "data_rank": 2,
+        "parameter_count": 2,
+        "data_rank_relative_threshold": 1e-08,
+        "scaled_qr_pivots": [
+          83.77695935829577,
+          76.69815211199437
+        ],
+        "posterior_inverse_error": 1.1102230246251565e-16,
+        "projected_gradient": 3.0808239620011556e-07,
+        "scope": "independent receipt and FD bookkeeping audit; not a coupled adjoint or clinical certificate"
+      },
+      "conservation_cases": 47,
+      "max_inventory_m3": 4.340630264372013e-22,
+      "max_junction_m3": 3.721668302141336e-16,
+      "multi_gate": {
+        "acceptance_sha256": "a8c6a18d6cc9998e6a612b4cb95e59de13743c9d78bfa015b35dc201763c482c",
+        "data_rank": 2,
+        "condition": 1.4881614458542105,
+        "recovered": [
+          0.13999982082674756,
+          0.25999941860116227
+        ],
+        "native_evaluations": 44
+      },
+      "envelope_sha256": "beea1f55e256da2eb06bdbafafcdae4520d1ae7b38a659b130d67d73fecedec6"
+    }
+  ],
+  "same_source_qualification": {
+    "core": {
+      "results": {
+        "cardio-native-inverse": "success",
+        "cardio-periodic-inverse": "success",
+        "combined-install": "success",
+        "core": "success",
+        "dakota-runtime": "success",
+        "eonsim-global-stage": "success",
+        "eonsim-kernel-derivatives": "success",
+        "integration": "success",
+        "native-multiscale-inverse": "success",
+        "optional-backends": "success",
+        "slurm-runtime": "success"
+      },
+      "source_sha": "0c692ab0707213d44be3d251f8e28d27a9ae5877",
+      "workflow_run": "49284876328"
+    },
+    "multi_coupled": {
+      "acceptance_sha256": "9f76338fde0f0c1259433d1f7358bd47a2318ab09f150b68e7e39ca8feb30fbd",
+      "condition": 1.4881614458542105,
+      "data_rank": 2,
+      "native_evaluations": 44,
+      "recovered": [
+        0.13999982082674756,
+        0.25999941860116227
+      ]
+    },
+    "outstanding": [
+      "actual graphical frontend acceptance",
+      "independent real measurement or literature cases",
+      "arbitrary closed-loop hybrid native periodic models",
+      "broader platform and operational qualification"
+    ],
+    "periodic": {
+      "sample_key": "59df44d0c51b1aecd4a217df299f148395294797df7c5bc3fddd30f803f31d3e",
+      "state_sha256": "dd75eb43c69cdfcc790fb5683abaca888362fdf1d2ba6f5a1adf7fc3782aebec",
+      "task_sha256": "5aa578d7c1e7b1d1a20afd637d56a8b7172ffb902513ef9d2d9a41f17b636843",
+      "view_sha256": "02a790e49b30330b6e3562442ee2c832ccc69dd75739b9d4f2fcd9299d114a1c"
+    },
+    "production_release_approved": false,
+    "qualification_sha256": "24416c78bb5f3be460f0dfff3da02f250aebfaa71fd9adddb6124fafdcf256e5",
+    "qualified_for_declared_synthetic_scope": true,
+    "schema": "eonopt.release-qualification.v1",
+    "scope": "exact-source CI and archived synthetic evidence integrity/algebra; not authenticated execution or clinical release",
+    "source_sha": "0c692ab0707213d44be3d251f8e28d27a9ae5877"
+  },
+  "qualification_interpretation": "The archived CI and both numerical evidence sets retain original checkout 0c692ab0707213d44be3d251f8e28d27a9ae5877. The newer validator is separately identified. No old numerical evidence is relabeled as a run of the validator commit.",
+  "production_release_approved": false,
+  "validator_file_sha256": {
+    "tools/archived_inverse_view.py": "054b0127eb01e497d9c2d90c32af4b16968d03bc1648e58cb7eb992771661f1b",
+    "tools/audit_inverse.py": "985be049deda30eaae8ce02dae572f74f90f09c286faed5f2f5d3844dedb9a12",
+    "tools/archive_native_conservation.py": "dccab98bc7bfd9e0eb763789224b31dc74440f382e5b2eb4c94fcfe5e308f588",
+    "tools/release_qualification.py": "655253433bd479caf6e6144ccd4579b0fbe5ac034f95300bbf8ec51247e56cd1",
+    "tools/gui_view.py": "9d72412970ec193da3527b2f4cac42de7983a19d40fd546265e0a1e0b97a61c9"
+  }
+}
