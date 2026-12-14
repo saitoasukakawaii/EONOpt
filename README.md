@@ -57,3 +57,7 @@ replays the existing sensitivity kernels; it does not run external solvers.
 The existing CTest CLI regression includes scalar equivalence, analytic
 linear effects and malformed-table rejection. Current-head build/CI and
 real coupled-model application qualification remain separate acceptance gates.
+
+### Identity-bound sensitivity replay (EOPT-120–122)
+
+For out-of-order parallel solver responses, use the [design receipt workbench](docs/design_receipts.md). It binds native design, parameter space and exact CLI binary, reorders rows by identity, and returns named multi-response indices without running extra physical solves.
