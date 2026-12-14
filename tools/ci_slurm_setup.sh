@@ -7,8 +7,7 @@ set -euo pipefail
 if [[ -e /etc/slurm/slurm.conf || -e /etc/slurm/slurmdbd.conf ]] || pgrep -x slurmctld >/dev/null || pgrep -x slurmd >/dev/null || pgrep -x slurmdbd >/dev/null; then
   echo "Refusing to modify an existing Slurm installation" >&2; exit 2
 fi
-sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y slurm-wlm slurmdbd munge
+bash "$(dirname "${BASH_SOURCE[0]}")/ci_ubuntu_apt.sh" slurm-wlm slurmdbd munge
 sudo install -d -o slurm -g slurm /var/spool/slurmctld /var/log/slurm
 sudo install -d -o root -g root /var/spool/slurmd
 sudo systemctl start munge

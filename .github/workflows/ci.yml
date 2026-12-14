@@ -49,7 +49,7 @@ jobs:
             packages: libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y ${{ matrix.packages }}
+      - run: bash tools/ci_ubuntu_apt.sh ${{ matrix.packages }}
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEONOPT_WITH_${{ matrix.name }}=ON
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
@@ -82,8 +82,7 @@ jobs:
           persist-credentials: false
       - if: matrix.kind == 'cardio'
         run: |
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y libyaml-cpp-dev libjsoncpp-dev
+          bash tools/ci_ubuntu_apt.sh libyaml-cpp-dev libjsoncpp-dev
           cmake -S upstream -B upstream/build -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build upstream/build --target eon-cardio0d --parallel 2
           python tools/integration_smoke.py cardio upstream upstream/build/eon-cardio0d ${{ matrix.sha }} --root runs
@@ -218,8 +217,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y libnlopt-dev libceres-dev libopenturns-dev coinor-libipopt-dev libblas-dev liblapack-dev libpagmo-dev libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libsundials-dev libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
+          bash tools/ci_ubuntu_apt.sh libnlopt-dev libceres-dev libopenturns-dev coinor-libipopt-dev libblas-dev liblapack-dev libpagmo-dev libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libsundials-dev libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
       - run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
             -DEONOPT_WITH_NLOPT=ON -DEONOPT_WITH_CERES=ON -DEONOPT_WITH_OPENTURNS=ON \
@@ -360,8 +358,7 @@ jobs:
           path: inverse-coupling
           persist-credentials: false
       - run: |
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y gfortran pkg-config libeigen3-dev libyaml-cpp-dev libfftw3-dev libjsoncpp-dev
+          bash tools/ci_ubuntu_apt.sh gfortran pkg-config libeigen3-dev libyaml-cpp-dev libfftw3-dev libjsoncpp-dev
           test "$(git -C inverse-cardio0d rev-parse HEAD)" = 6a51251bdda11715cf088599f8a9e49599390d92
           test "$(git -C inverse-cardio1d rev-parse HEAD)" = ce75ed84eacad0c748fb12b10b956e4a4418c84e
           test "$(git -C inverse-coupling rev-parse HEAD)" = 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
@@ -448,8 +445,7 @@ jobs:
           git -C joint-eonsim apply "$PWD/joint-coupling/patches/eonsim-external-window-04eaf9c7.patch"
           git -C joint-cardio1d apply --check "$PWD/joint-coupling/patches/cardio1d-state-2515d1f1.patch"
           git -C joint-cardio1d apply "$PWD/joint-coupling/patches/cardio1d-state-2515d1f1.patch"
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y gfortran libeigen3-dev
+          bash tools/ci_ubuntu_apt.sh gfortran libeigen3-dev
           bash joint-eonsim/scripts/cloud/restore.sh 3.23.7
       - name: Native three-domain inverse with locked process ABI
         run: |
