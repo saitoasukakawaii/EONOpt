@@ -1,6 +1,8 @@
 """Fixed native-row task batches and checked conversion of worker results."""
 import argparse
 from pathlib import Path
+import os
+import tempfile
 
 import collect_design_responses as collection
 import design_receipts as dr
@@ -96,6 +98,23 @@ def shard_paths(explicit, folder):
     return sorted({path.resolve(strict=True) for path in paths})
 
 
+def publish_shard(path, value):
+    """Atomically publish once, including concurrent identical retry attempts."""
+    data = dr.canonical(value) + b'\n'
+    require(len(data) <= dr.MAX_BYTES, 'output byte limit')
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.eonopt-shard-')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            require(dr.canonical(collection.read_json(path)) == dr.canonical(value),
+                    'existing shard differs')
+    finally:
+        os.unlink(tmp)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -132,11 +151,10 @@ def main():
                 'output aliases input')
         # A worker shard is an immutable input to later collection; don't replace
         # a different accepted shard. Identical retries are allowed.
-        if a.command == 'accept' and a.output.exists():
-            require(dr.canonical(collection.read_json(a.output)) == dr.canonical(value),
-                    'existing shard differs')
-            return
-        dr.atomic_json(a.output, value)
+        if a.command == 'accept':
+            publish_shard(a.output, value)
+        else:
+            dr.atomic_json(a.output, value)
     except (ValueError, OSError, OverflowError, RecursionError) as exc:
         parser.exit(1, f'error: {exc}\n')
 
