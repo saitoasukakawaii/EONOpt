@@ -379,10 +379,40 @@ jobs:
             native-cardio-build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
 
+  cardio-periodic-inverse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio0D
+          ref: ffe5a34bdd2a96a44e776d3cc38a38baabc86092
+          path: periodic-cardio0d
+          persist-credentials: false
+      - run: |
+          bash tools/ci_ubuntu_apt.sh pkg-config libyaml-cpp-dev libjsoncpp-dev
+          test "$(git -C periodic-cardio0d rev-parse HEAD)" = ffe5a34bdd2a96a44e776d3cc38a38baabc86092
+          cmake -S integrations/cardio_periodic -B periodic-build -DCMAKE_BUILD_TYPE=Release -DEON_CARDIO0D_SOURCE_DIR="$PWD/periodic-cardio0d"
+          cmake --build periodic-build --target test_periodic_inverse --parallel 2
+          ctest --test-dir periodic-build -V --output-on-failure
+          python3 integrations/cardio_periodic/audit_periodic.py periodic-build/periodic.csv periodic-build/audit.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cardio-periodic-inverse-evidence
+          path: |
+            periodic-build/periodic.csv
+            periodic-build/audit.json
+            periodic-build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
   cross-repository-acceptance:
     runs-on: ubuntu-24.04
     if: always()
-    needs: [core, optional-backends, integration, dakota-runtime, slurm-runtime, combined-install, eonsim-kernel-derivatives, eonsim-global-stage, cardio-native-inverse, native-multiscale-inverse]
+    needs: [core, optional-backends, integration, dakota-runtime, slurm-runtime, combined-install, eonsim-kernel-derivatives, eonsim-global-stage, cardio-native-inverse, native-multiscale-inverse, cardio-periodic-inverse]
     steps:
       - name: Require every dependency on this workflow head
         env:
@@ -394,11 +424,11 @@ jobs:
           import json, os
           from pathlib import Path
           status = {k: v["result"] for k, v in json.loads(os.environ["RESULTS"]).items()}
-          expected = {"core", "optional-backends", "integration", "dakota-runtime", "slurm-runtime", "combined-install", "eonsim-kernel-derivatives", "eonsim-global-stage", "cardio-native-inverse", "native-multiscale-inverse"}
+          expected = {"core", "optional-backends", "integration", "dakota-runtime", "slurm-runtime", "combined-install", "eonsim-kernel-derivatives", "eonsim-global-stage", "cardio-native-inverse", "native-multiscale-inverse", "cardio-periodic-inverse"}
           accepted = set(status) == expected and all(v == "success" for v in status.values())
           report = {"source_sha": os.environ["SOURCE_SHA"], "workflow_run": os.environ["RUN_ID"],
                     "results": status, "accepted": accepted,
-                    "scope": "pinned synthetic partitioned three-domain inverse and reduced interface adjoint with replay FD partials; independent native material-adjoint tests; no full-field coupled adjoint or production qualification"}
+                    "scope": "pinned synthetic partitioned three-domain inverse and reduced interface adjoint with replay FD partials; independent native material-adjoint tests and smooth fixed-phase 0D periodic inverse; no full-field coupled adjoint or production qualification"}
           Path("cross-repository-acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
           print(json.dumps(report, indent=2))
           if not accepted:
