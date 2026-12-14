@@ -73,3 +73,7 @@ The [pending-batch workbench](docs/sensitivity_batches.md) exports only missing 
 ### Local sensitivity execution (EOPT-129–130)
 
 The [local execution controller](docs/local_sensitivity.md) binds the effective external solver request identity, evaluates only pending rows with bounded concurrency, and publishes successful response shards incrementally using the existing verified deterministic cache. Failed rows remain pending for explicit recovery. No automatic scheduler submission or production-cluster qualification is claimed.
+
+### Slurm sensitivity execution (EOPT-131–132)
+
+The [Slurm sensitivity controller](docs/slurm_sensitivity.md) binds pending native row IDs to frozen deterministic array requests, reuses the existing durable scheduler ledger, imports verified partial receipts and retries only explicitly selected terminal states. Actual target-cluster qualification remains separate.
