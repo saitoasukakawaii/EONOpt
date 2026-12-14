@@ -90,3 +90,36 @@ closed-loop periodic models and broader operational qualification remain
 outside the gate. Missing artifacts, different source SHAs or failed
 numerical gates block issuance. The manual workflow does not publish tags,
 installers or patient-facing releases.
+
+## EOPT-160C — original qualification and later auditor replay
+
+The dual-source archive replay workflow executes the actual original
+release_qualification.py at the tested checkout SHA, then the same gate
+from the current auditor checkout, on the same three existing artifacts.
+It checks successful workflow provenance, exact checkout/PR head
+relationship and artifact availability. No archived script, native
+binary, optimizer or external model is executed. The separate
+qualification_replay.py receipt requires both sealed qualification
+payloads to agree exactly, records both source identities, original
+receipt hashes and workflow IDs, and never treats a later auditor as
+having been simulated at an earlier source. The GitHub run metadata
+and artifact IDs are archived alongside the receipts, not treated as
+cryptographic execution signatures. The manual workflow requires
+explicit successful run IDs and tested SHA. Only the dedicated
+eopt-160c-qualification-replay branch has a push trigger for the fixed
+previously validated #34 artifacts (49284876328 / 49284876346); expired
+or missing artifacts fail closed, and this trigger is not part of
+ordinary PR CI. The original exact-source qualification workflow is
+unchanged. A replay receipt is not a production release.
+
+The corrected automated workflow completed successfully in run 49310004188
+at auditor commit `37da3ee3beb0c0a114fe3ef75c6a6358c08aaf40`. The downloaded
+artifact 16761324742 contains both actual qualification receipts and the
+dual-source replay receipt. The receipts are byte-identical, the SHA-256
+seals recompute, and the three input ZIP SHA-256 values match the manifest
+and the locally downloaded original artifacts. The original tested
+checkout remains `0c692ab0707213d44be3d251f8e28d27a9ae5877`. See
+`docs/evidence/eopt-160c-dual-source-replay.json` for the preserved
+automated replay identity. These are archived results, not a numerical
+test of the later integration checkout. No model execution was necessary
+for the local receipt check.
