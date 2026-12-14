@@ -51,7 +51,7 @@ Vector oracle(const Vector& x,const Case& c){
     }
     return {v0,.5*v0,p,interval,total,v};
 }
-pc::Model make_model(const Case& c){
+pc::Model make_model(const Case& c,bool prospective=false){
     native::Config cfg;cfg.hr=60.;
     native::Node a;a.name="A";a.activation=native::Activation::pressure;a.pext=initial[c.pressure];
     native::Node h;h.name="H";h.activation=native::Activation::cosine;h.ep=.5;h.ea=c.ea;
@@ -63,7 +63,7 @@ pc::Model make_model(const Case& c){
     be::HybridNetwork net(cfg);
     const auto n=net.names().size(),v=net.dof("V_H");
     Matrix basis(n,Vector(1)),left(1,Vector(n));basis[v][0]=1.;left[0][v]=1.;
-    const auto y=oracle(truth,c);using K=pc::ObservationKind;
+    const auto y=prospective?Vector(sigma.size(),0.):oracle(truth,c);using K=pc::ObservationKind;
     std::vector<pc::Observation> obs{{K::initial,0,"V_H","mL",y[0],sigma[0]},
         {K::initial,0,"P_H","mmHg",y[1],sigma[1]},
         {K::endpoint,1,"P_H","mmHg",y[2],sigma[2]},
@@ -149,6 +149,70 @@ int main(int argc,char** argv)try{
     gate(training_calls==before_information&&holdout_calls==0,"information invoked native solves");
     for(double sd:information.physical_standard_deviation)gate(std::isfinite(sd)&&sd>0.,"invalid physical SD");
 
+    // Prospective scenarios are distinct from training and holdout.
+    // No acquired response is used in the proposed information update.
+    const std::vector<Case> proposed{{"prospective_a",.3,2.,1,1.,opt::ExperimentRole::training},
+        {"prospective_b",1.1,5.,2,1.,opt::ExperimentRole::training},
+        {"prospective_c",.9,2.2,1,1.,opt::ExperimentRole::training}};
+    const std::vector<std::size_t> costs{2,1,1};
+    std::size_t prospective_calls=0;
+    std::vector<opt::ProspectiveExperiment> candidates;
+    for(std::size_t i=0;i<proposed.size();++i){
+        const auto& c=proposed[i];
+        auto spec=pc::bind_periodic_prospective(c.name,make_model(c,true),
+                {{"R:inlet",0},{"P:A",c.pressure}},sigma.size(),costs[i],c.weight);
+        auto callback=std::move(spec.evaluate);
+        spec.evaluate=[callback=std::move(callback),&prospective_calls](const Vector& x){
+            ++prospective_calls;return callback(x);
+        };
+        candidates.push_back(std::move(spec));
+    }
+    const auto blocks=opt::prospective_blocks(space,fit.physical,final,candidates,{"holdout"},3);
+    gate(blocks.model_calls==3&&prospective_calls==3&&training_calls==before_information&&holdout_calls==0,
+         "Prospective evaluation accounting");
+    // Independent scalar recurrence differences in unit coordinates.
+    double design_fd_error=0.;
+    std::vector<opt::ExperimentCandidate> reference_candidates;
+    for(std::size_t i=0;i<proposed.size();++i){
+        Matrix j(sigma.size(),Vector(truth.size()));
+        for(std::size_t k=0;k<truth.size();++k){
+            for(double eps:{1e-5,5e-6}){
+                auto lo=fit.fit.optimizer.x,hi=fit.fit.optimizer.x;lo[k]-=eps;hi[k]+=eps;
+                const auto a=oracle(space.denormalize(lo),proposed[i]);
+                const auto b=oracle(space.denormalize(hi),proposed[i]);
+                for(std::size_t r=0;r<sigma.size();++r){
+                    const double fd=(b[r]-a[r])/(2*eps*sigma[r]);
+                    j[r][k]=fd;
+                    design_fd_error=std::max(design_fd_error,
+                        std::abs(fd-blocks.candidates[i].jacobian[r][k])/(1+std::abs(fd)));
+                }
+            }
+        }
+        reference_candidates.push_back({proposed[i].name,std::move(j),costs[i]});
+    }
+    gate(design_fd_error<2e-7,"Prospective native derivative oracle");
+    opt::ExperimentDesignOptions design_control;design_control.budget=2;design_control.max_selected=2;
+    const auto design=opt::greedy_experiment_design(blocks.baseline,blocks.candidates,{},design_control);
+    const auto ref_design=opt::greedy_experiment_design(blocks.baseline,reference_candidates,{},design_control);
+    gate(design.selected.size()==2&&ref_design.selected.size()==2&&design.spent==2&&
+         design.selected[0].index==1&&design.selected[1].index==2,"Prospective selected conditions");
+    for(std::size_t i=0;i<design.selected.size();++i){
+        gate(design.selected[i].index==ref_design.selected[i].index&&design.selected[i].logdet_gain&&
+             ref_design.selected[i].logdet_gain,"Prospective reference selection");
+        near(*design.selected[i].logdet_gain,*ref_design.selected[i].logdet_gain,2e-7,"Prospective reference gain");
+    }
+    const auto planned=opt::local_information(opt::planned_information_rows(blocks,design),
+                         {},space.physical_per_unit(fit.fit.optimizer.x),active);
+    gate(planned.status==opt::CovarianceStatus::available&&planned.data_rank.rank==truth.size(),
+         "Prospective planned covariance");
+    const Vector reference_sd{.24875310,.58931534,.33092431};
+    for(std::size_t i=0;i<truth.size();++i){
+        near(planned.physical_standard_deviation[i],reference_sd[i],2e-6,"Prospective reference SD");
+        gate(planned.physical_standard_deviation[i]<information.physical_standard_deviation[i],
+             "Prospective information improvement");
+    }
+    gate(prospective_calls==3&&training_calls==before_information&&holdout_calls==0,
+         "Design scoring invoked model or holdout");
     const auto held=p.linearize_physical(fit.physical,opt::ExperimentRole::holdout);
     const auto held_start=p.linearize_physical(initial,opt::ExperimentRole::holdout);
     gate(holdout_calls==2&&start.value()>1.&&held_start.value()>1.&&final.value()<1e-10&&held.value()<1e-10,
@@ -174,6 +238,16 @@ int main(int argc,char** argv)try{
         for(std::size_t j=0;j<truth.size();++j)
             raw<<"physical_cov_"<<i<<'_'<<j<<','<<information.physical_covariance[i][j]<<'\n';
     }
+    raw<<"prospective_model_calls,"<<prospective_calls<<"\nprospective_spent,"<<design.spent
+       <<"\nprospective_max_scaled_jacobian_error,"<<design_fd_error<<'\n';
+    for(std::size_t i=0;i<design.selected.size();++i)
+        raw<<"prospective_selected_"<<i<<','<<proposed[design.selected[i].index].name<<'\n';
+    for(std::size_t i=0;i<truth.size();++i)
+        raw<<"prospective_physical_sd_"<<i<<','<<planned.physical_standard_deviation[i]<<'\n';
+    std::cout<<std::setprecision(17)<<"EOPT_PROSPECTIVE selected "<<design.selected[0].index<<','
+             <<design.selected[1].index<<" calls "<<prospective_calls<<" cost "<<design.spent
+             <<" max_fd "<<design_fd_error<<" planned_sd "<<planned.physical_standard_deviation[0]<<','
+             <<planned.physical_standard_deviation[1]<<','<<planned.physical_standard_deviation[2]<<'\n';
     raw.close();gate(bool(raw),"Joint periodic report write failure");
     std::cout<<std::setprecision(17)<<"EOPT_NATIVE_JOINT R="<<fit.physical[0]<<" PA="<<fit.physical[1]
              <<" PB="<<fit.physical[2]<<" initial="<<start.value()<<" final="<<final.value()
