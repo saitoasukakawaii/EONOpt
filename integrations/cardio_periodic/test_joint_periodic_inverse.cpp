@@ -1,4 +1,5 @@
 #include "joint_periodic_inverse.hpp"
+#include <eonopt/joint_information.hpp>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -138,6 +139,16 @@ int main(int argc,char** argv)try{
     for(std::size_t j=0;j<truth.size();++j)near(fit.physical[j],truth[j],2e-6,"joint periodic parameter recovery");
     const auto final=p.linearize_physical(fit.physical,opt::ExperimentRole::training);
     const double final_error=verify_actions(p,fit.physical,final);
+    const auto before_information=training_calls;
+    std::vector<bool> active;
+    for(double u:fit.fit.optimizer.x)active.push_back(u<=1e-8||u>=1.-1e-8);
+    const auto information=opt::joint_information(final,{},space.physical_per_unit(fit.fit.optimizer.x),active);
+    gate(information.data_rank.rank==truth.size()&&information.augmented_rank.rank==truth.size()&&
+         information.status==opt::CovarianceStatus::available&&information.inverse_error<1e-7,
+         "joint periodic local information");
+    gate(training_calls==before_information&&holdout_calls==0,"information invoked native solves");
+    for(double sd:information.physical_standard_deviation)gate(std::isfinite(sd)&&sd>0.,"invalid physical SD");
+
     const auto held=p.linearize_physical(fit.physical,opt::ExperimentRole::holdout);
     const auto held_start=p.linearize_physical(initial,opt::ExperimentRole::holdout);
     gate(holdout_calls==2&&start.value()>1.&&held_start.value()>1.&&final.value()<1e-10&&held.value()<1e-10,
@@ -155,6 +166,14 @@ int main(int argc,char** argv)try{
        <<"\nprojected_gradient,"<<fit.fit.optimizer.projected_gradient
        <<"\ntraining_model_calls,"<<fit.fit.model_evaluations
        <<"\nmax_scaled_jacobian_error,"<<std::max(initial_error,final_error)<<'\n';
+    raw<<"information_data_rank,"<<information.data_rank.rank
+       <<"\ninformation_augmented_rank,"<<information.augmented_rank.rank
+       <<"\ninformation_inverse_error,"<<information.inverse_error<<'\n';
+    for(std::size_t i=0;i<truth.size();++i){
+        raw<<"physical_sd_"<<i<<','<<information.physical_standard_deviation[i]<<'\n';
+        for(std::size_t j=0;j<truth.size();++j)
+            raw<<"physical_cov_"<<i<<'_'<<j<<','<<information.physical_covariance[i][j]<<'\n';
+    }
     raw.close();gate(bool(raw),"Joint periodic report write failure");
     std::cout<<std::setprecision(17)<<"EOPT_NATIVE_JOINT R="<<fit.physical[0]<<" PA="<<fit.physical[1]
              <<" PB="<<fit.physical[2]<<" initial="<<start.value()<<" final="<<final.value()
