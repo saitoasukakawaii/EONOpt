@@ -193,8 +193,9 @@ if(EONOPT_INSTALL_PYTHON_TOOLS)
     tools/slurm_campaign.py tools/slurm_allocation.py tools/slurm_rank_probe.py
     tools/solver_adapter.py tools/design_receipts.py tools/collect_design_responses.py
     tools/sensitivity_batches.py tools/local_sensitivity.py tools/slurm_sensitivity.py tools/sensitivity_delivery.py tools/sensitivity_reference.py tools/sensitivity_audit.py tools/sensitivity_sampling.py tools/sensitivity_uncertainty.py tools/sensitivity_growth.py tools/sensitivity_extension.py tools/sensitivity_multifidelity.py tools/sensitivity_fidelity_report.py
+    integrations/cardio_periodic/audit_joint_periodic.py integrations/cardio_periodic/joint_periodic_view.py
     DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
-  install(FILES docs/inverse_problem.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md docs/sensitivity_audit.md docs/sensitivity_sampling.md docs/sensitivity_extension.md docs/sensitivity_multifidelity.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+  install(FILES docs/inverse_problem.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md docs/sensitivity_audit.md docs/sensitivity_sampling.md docs/sensitivity_extension.md docs/sensitivity_multifidelity.md docs/native_joint_periodic_audit.md docs/joint_periodic_view.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
@@ -446,4 +447,8 @@ endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME joint_periodic_audit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integrations/cardio_periodic/test_audit_joint_periodic.py)
+endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME joint_periodic_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integrations/cardio_periodic/test_joint_periodic_view.py)
 endif()

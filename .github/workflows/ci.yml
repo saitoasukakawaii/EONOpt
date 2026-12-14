@@ -400,6 +400,8 @@ jobs:
           ctest --test-dir periodic-build -V --output-on-failure
           python3 integrations/cardio_periodic/audit_periodic.py periodic-build/periodic.csv periodic-build/audit.json
           python3 integrations/cardio_periodic/audit_joint_periodic.py periodic-build/joint-periodic.csv periodic-build/joint-periodic-rows.csv periodic-build/joint-audit.json
+          python3 integrations/cardio_periodic/joint_periodic_view.py build --summary periodic-build/joint-periodic.csv --rows periodic-build/joint-periodic-rows.csv --view periodic-build/joint-view.json
+          python3 integrations/cardio_periodic/joint_periodic_view.py verify --summary periodic-build/joint-periodic.csv --rows periodic-build/joint-periodic-rows.csv --view periodic-build/joint-view.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -409,6 +411,7 @@ jobs:
             periodic-build/joint-periodic.csv
             periodic-build/joint-periodic-rows.csv
             periodic-build/joint-audit.json
+            periodic-build/joint-view.json
             periodic-build/audit.json
             periodic-build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
