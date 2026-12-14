@@ -62,7 +62,10 @@ requires hard-link support. The compiler's 4 MiB JSON limits apply.
 
 ## EOPT-156C: approved plan binding
 
-Retain the plan_sha256 from the approved preview/build. The prepare
+Retain the plan_sha256 from the approved preview/build. An optional
+`--max-total-model-callbacks N` at prepare separately authorizes a
+conservative cumulative callback reservation cap (see inverse_task.md).
+The GUI plan's per-attempt cap retains its original meaning. The prepare
 command recomputes the plan, requires the supplied approval digest,
 verifies exact problem bytes and invokes the controller with the expected
 problem/spec hashes and callback bound. The controller checks those

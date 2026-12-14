@@ -27,9 +27,34 @@ The declared per-attempt successful callback bound is
 (training residual budget + 2 + 2*parameter_count)*training_count
 + 2*holdout_count. It includes the existing initial/final and sensitivity
 audit calls outside the optimizer budget; cache hits are callbacks too.
-The completed report is checked against this bound. It is not a cumulative
-limit across explicit retries, a wall-time estimate, or an independent
-instrumentation of failed process attempts.
+The completed report is checked against this bound. It is not a wall-time
+estimate or independent instrumentation of failed process attempts.
+
+## EOPT-156D: optional cumulative reservations and audit-only recovery
+
+At prepare, supply `--max-total-model-callbacks N` to explicitly authorize
+a cumulative conservative reservation cap. N must cover at least one
+full declared attempt. The immutable execution policy is sealed into
+task.json; old uncapped tasks remain supported. Every dispatch reserves
+the full per-attempt bound through the atomic running-state publication,
+including subsequent failures and interrupted attempts. There are no
+refunds for unused callbacks or cache hits. The status and audited view
+expose reserved/remaining capacity, not actual cumulative solver launches.
+A retry without enough remaining reservation is rejected before dispatch
+and does not modify state. A larger budget requires a new task root.
+
+    python inverse_task.py recover-audit --root job
+
+When execution returned an identity-matched report and its exact file
+hash was frozen before audit failed, recover-audit rechecks task/runtime
+identity and report bytes, recomputes the independent audit, and publishes
+the completed state using the original attempt number. It does not call
+the model, even if the reservation cap is exhausted. It rejects a changed
+report, incomplete execution or an active lock; it cannot repair missing
+raw receipts. On a further audit failure the prior state remains. Status
+indicates whether the archived report still matches the recovery hash,
+not whether the independent audit will succeed. The local state and
+reservation counters are unsigned and require a trusted filesystem.
 
 The controller publishes canonical JSON task/state files atomically.
 Phases: prepared, running, execution_failed, audit_failed, audited.
