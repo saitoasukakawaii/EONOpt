@@ -34,3 +34,26 @@ See the [acceptance ledger](docs/roadmap.md) for explicit limitations. Real Slur
 ### External native-model sensitivity design
 
 `eonopt_cli morris-design SPACE TRAJECTORIES SEED LEVELS` emits physical coordinates in native Morris trajectory order. Evaluate those rows in the same order, then pass one finite scalar per row in a text file to `eonopt_cli morris-index SPACE TRAJECTORIES SEED LEVELS VALUES`. The same EONOpt `morris` kernel generates and replays the trajectories; the latter reports signed mean, mean absolute elementary effect and sample standard deviation. Use the same immutable space, seed, level and trajectory count for both commands. Existing `sobol-design`/`sobol-index` provide Jansen first/total effects. The CLI itself does not invoke an external solver.
+
+### Multi-response replay (EOPT-117–119)
+
+Use the existing design commands once, evaluate each physical row once, and
+store a whitespace-delimited response table with **one line per design row**
+and a fixed number of finite numeric columns (no header or blank lines).
+For example, the two columns can be mean pressure and mean flow.
+
+    eonopt_cli sobol-index-multi space.txt 1000 42 responses.txt
+    eonopt_cli morris-index-multi space.txt 20 42 4 responses.txt
+
+The JSON object contains `row_count`, `response_count`, and `results`, ordered
+by the input response columns. Each result has the same keys and values as
+the corresponding scalar CLI. All columns must pass validation before any
+JSON is emitted; a constant Sobol output has undefined indices and is
+rejected. Limits: 1,000,000 design rows, 256 columns and 4,000,000 response
+cells. Reuse the exact design space, seed and row order; the table itself
+does not verify the solver receipt or parameter identity. The CLI only
+replays the existing sensitivity kernels; it does not run external solvers.
+
+The existing CTest CLI regression includes scalar equivalence, analytic
+linear effects and malformed-table rejection. Current-head build/CI and
+real coupled-model application qualification remain separate acceptance gates.
