@@ -67,6 +67,24 @@ void verify(MPI_Comm comm,const MeshPartition& mesh,Config c,const fs::path& roo
     for(const auto& cell:global.cells)if(cell.physical_tag==c.fsi.domains.solid_region)
         grouped.fsi.young_groups[static_cast<std::size_t>(cell.global_id%3)].cells.push_back(cell.global_id);
     for(auto& g:grouped.fsi.young_groups)std::sort(g.cells.begin(),g.cells.end());
+    // Neutral cross-mesh transfer must never bypass the native
+    // partition/material signature or the fixed initial-history contract.
+    auto reject_collectively=[&](auto&& call,const char* reason){
+        int ok=0,all=0;
+        try{call();}catch(const std::exception& ex){ok=std::string(ex.what()).find(reason)!=std::string::npos;}
+        MPI_Allreduce(&ok,&all,1,MPI_INT,MPI_MIN,comm);
+        gate(all,"unqualified neutral material/history transfer was not collectively rejected");
+    };
+    auto transfer=c;transfer.fsi_transfer_export=true;transfer.checkpoint=root/"unqualified-transfer";
+    reject_collectively([&]{solve_fsi_with_owned_young(comm,mesh,transfer,field);},"Neutral FSI transfer does not support");
+    transfer.fsi_transfer_export=false;transfer.fsi_import_state=root/"not-an-import";
+    reject_collectively([&]{solve_fsi_with_owned_young(comm,mesh,transfer,field);},"Neutral FSI transfer does not support");
+    auto group_transfer=grouped;group_transfer.fsi_import_state=transfer.fsi_import_state;
+    reject_collectively([&]{solve_fsi(comm,mesh,group_transfer);},"Neutral FSI transfer does not support");
+    reject_collectively([&]{solve_fsi_history_actions(comm,mesh,transfer,[](const FsiStageLinearizationView&){});},
+                         "FSI derivative observers do not support neutral imported initial histories");
+    gate(!fs::exists(root/"unqualified-transfer"),"rejected transfer published a checkpoint");
+    EONSIM_PETSC(PetscPrintf(comm,"FSI_NEUTRAL_TRANSFER_MATERIAL_GUARDS 4 PASS\n"));
     configure_action(false,false);auto reference=solve_fsi(comm,mesh,grouped);
     auto assembled=solve_fsi_with_owned_young(comm,mesh,c,field);
     const double assembled_error=compare(comm,assembled,reference);

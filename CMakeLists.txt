@@ -183,6 +183,19 @@ endif()
 add_executable(eonopt_cli tools/design_cli.cpp)
 target_link_libraries(eonopt_cli PRIVATE EONOpt::eonopt)
 install(TARGETS eonopt_cli DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Standard-library Python workbench; no solver executables or CI fixtures are
+# installed by this component. Explicit interpreter invocation is portable.
+option(EONOPT_INSTALL_PYTHON_TOOLS "Install inverse and campaign workbench" ON)
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES
+    tools/eonopt_run.py tools/calibration.py tools/inverse_problem.py
+    tools/interface_adjoint.py tools/replay_sensitivity.py tools/audit_inverse.py
+    tools/slurm_campaign.py tools/slurm_allocation.py tools/slurm_rank_probe.py
+    tools/solver_adapter.py
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/inverse_problem.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME cli COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py $<TARGET_FILE:eonopt_cli>)
 endif()
@@ -381,4 +394,8 @@ endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME slurm_rank_probe COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slurm_rank_probe.py)
+endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME replay_optimizer COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_replay_optimizer.py)
 endif()

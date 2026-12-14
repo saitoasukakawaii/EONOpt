@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 from eonopt_run import read_json, write_json, run
-from interface_adjoint import reduced_derivatives
+from replay_sensitivity import columns_from_replay
 from interface_operator import ReducedInterfaceOperator
 from interface_trust import bounded_step
 
@@ -71,40 +71,26 @@ def main():
     replay["command"]+=["replay"]
     def prescribed(x,z,purpose):
         return evaluate(replay,x+z,root/"interface-replays",purpose)
-    base=prescribed(p,q,"prescribed_base")
-    replay_error=max(abs(a-b)/s for a,b,s in zip(base[:36],y0,sigma))
-    balance=max(abs(v) for v in base[36:])
-    gate(replay_error<1e-6 and balance<1e-10,"accepted pressure history replay differs")
-    # Scale the volume residual separately from the weighted observation.
-    # This is a row scaling only; implicit parameter derivatives are invariant.
-    residual_scale=1e-6
-    def derivatives(plus,minus,h):
-        z=difference(plus,minus,h)
-        return [v/s for v,s in zip(z[:36],sigma)],[v/residual_scale for v in z[36:]]
-    cq=[];cy=[];cp=[];cz=[];reference=[];direct_gradient=[]
-    for j in range(12):
-        h=5e-5
-        a=q[:];b=q[:];a[j]+=h;b[j]-=h
-        y,r=derivatives(prescribed(p,a,"pressure_plus_"+str(j)),
-                        prescribed(p,b,"pressure_minus_"+str(j)),h)
-        cq.append(r);cy.append(y)
+    # Share the production reduced sensitivity provider with the new
+    # Gauss-Newton path. The independent coupled FD reference below is
+    # unchanged and is never used to build the provider.
+    weights=[(a-b)/s for a,b,s in zip(y0,target,sigma)]
+    gate(norm(weights)>1e-4,"uninformative adjoint objective")
+    out=columns_from_replay(p,q,y0,sigma,
+        [v["lower"] for v in problem["parameters"]],
+        [v["upper"] for v in problem["parameters"]],prescribed,
+        parameter_step=problem["options"]["fd_step"],pressure_step=5e-5,
+        residual_scale=1e-6,block_width=3,weights=weights)
+    reference=[];direct_gradient=[]
     for j,v in enumerate(problem["parameters"]):
         h=problem["options"]["fd_step"]*(v["upper"]-v["lower"])
         a=p[:];b=p[:];a[j]+=h;b[j]-=h
         gate(v["lower"]<=b[j]<a[j]<=v["upper"],"adjoint check requires interior parameter point")
-        y,r=derivatives(prescribed(a,q,"parameter_plus_"+str(j)),
-                        prescribed(b,q,"parameter_minus_"+str(j)),h)
-        cp.append(r);cz.append(y)
         plus,minus=coupled(a,"coupled_plus_"+str(j)),coupled(b,"coupled_minus_"+str(j))
         reference.append([v/s for v,s in zip(difference(plus,minus,h),sigma)])
         def objective(y):
             return .5*math.fsum(((v-w)/s)**2 for v,w,s in zip(y,target,sigma))
         direct_gradient.append((objective(plus)-objective(minus))/(2*h))
-    # Weighted residual is a nonzero observation cotangent at the initial
-    # point; use data-only objective, so no prior derivative can mask an error.
-    weights=[(a-b)/s for a,b,s in zip(y0,target,sigma)]
-    gate(norm(weights)>1e-4,"uninformative adjoint objective")
-    out=reduced_derivatives(transpose(cq),transpose(cp),transpose(cy),transpose(cz),weights)
     implicit=transpose(out["jacobian"])
     column_error=[relative(a,b) for a,b in zip(implicit,reference)]
     reference_gradient=[math.fsum(a*b for a,b in zip(c,weights)) for c in reference]
@@ -112,7 +98,8 @@ def main():
     objective_error=relative(out["gradient"],direct_gradient)
     # Reuse existing replay partials and independently coupled FD columns.
     # No additional native solves or dense reduced Jacobian in the action path.
-    operator=ReducedInterfaceOperator(transpose(cq),transpose(cp),transpose(cy),transpose(cz))
+    blocks=out["partial_blocks"]
+    operator=ReducedInterfaceOperator(blocks["R_q"],blocks["R_p"],blocks["Y_q"],blocks["Y_p"])
     direction=[.7,-.3,.5]
     other=[-.2,.8,.4]
     prior=[.1,.2,.3]
@@ -168,7 +155,7 @@ def main():
                  "physical_step":dp,"reference_prediction":reference_prediction,
                  "prediction_relative_error":predicted_error}
     report={"schema":1,"reduced_trust_audit":trust_audit,"reduced_operator_audit":action_audit,"parameters":p,"accepted_pressure_history_pa":q,
-            "replay_observation_error":replay_error,"replay_max_junction_m3":balance,
+            "replay_observation_error":out["replay_observation_error"],"replay_max_junction_m3":out["replay_max_junction_m3"],
             "weighted_observation_jacobian_column_relative_errors":column_error,
             "gradient_relative_error":gradient_error,"objective_fd_relative_error":objective_error,
             "interface_tangent_residual":out["tangent_residual"],"interface_transpose_residual":out["transpose_residual"],
@@ -176,7 +163,7 @@ def main():
             "reference_gradient":reference_gradient,"direct_objective_fd_gradient":direct_gradient,
             "interface_pressure_tangent_columns":out["pressure_tangent_columns"],
             "weighted_jacobian":out["jacobian"],"reference_weighted_jacobian_columns":reference,
-            "partial_blocks":{"R_q":transpose(cq),"R_p":transpose(cp),"Y_q":transpose(cy),"Y_p":transpose(cz)},
+            "partial_blocks":out["partial_blocks"],
             "receipts":receipts,
             "scope":"native fixed-window reduced interface adjoint with numerical partials, not full-field native adjoint"}
     write_json(root/"interface-adjoint-audit.json",report)

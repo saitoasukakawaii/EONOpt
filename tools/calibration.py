@@ -32,7 +32,8 @@ def solve(a,b):
     return x
 
 
-def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, tolerance=1e-7, max_iterations=30, min_unit_step=None):
+def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, tolerance=1e-7, max_iterations=30, min_unit_step=None,
+              jacobian=None, jacobian_budget=None):
     n=len(initial)
     if not n or len(lower)!=n or len(upper)!=n or type(budget) is not int or budget<1 or type(max_iterations) is not int or max_iterations<1 or not (0<step<.25 and 0<tolerance<1):
         raise ValueError("invalid calibration setup")
@@ -41,7 +42,16 @@ def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, toleran
         raise ValueError("invalid minimum normalized step")
     if any(not all(math.isfinite(v) for v in (x,l,u)) or not l<u or not l<=x<=u or not math.isfinite(u-l) for x,l,u in zip(initial,lower,upper)):
         raise ValueError("invalid physical bounds")
+    # Optional physical-coordinate column provider for an independently
+    # differentiated residual. It has a separate explicit call budget.
+    # Providers must account for their own forward/replay solves.
+    if jacobian is None:
+        if jacobian_budget is not None:raise ValueError("jacobian_budget without provider")
+    elif not callable(jacobian) or type(jacobian_budget) is not int or jacobian_budget<1:
+        raise ValueError("explicit positive jacobian provider budget required")
+    widths=[u-l for l,u in zip(lower,upper)]
     x=[(v-l)/(u-l) for v,l,u in zip(initial,lower,upper)]
+    derivative_calls=0
     calls=0
     dimension=None
     trace=[]
@@ -64,12 +74,26 @@ def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, toleran
     for iteration in range(max_iterations):
         try:
             cols=[]
-            for j in range(n):
-                a,b=x[:],x[:]
-                a[j]=max(0.,x[j]-step);b[j]=min(1.,x[j]+step)
-                ya=y if a==x else evaluate(a)[0]
-                yb=y if b==x else evaluate(b)[0]
-                cols.append([(v-u)/(b[j]-a[j]) for u,v in zip(ya,yb)])
+            if jacobian is None:
+                for j in range(n):
+                    a,b=x[:],x[:]
+                    a[j]=max(0.,x[j]-step);b[j]=min(1.,x[j]+step)
+                    ya=y if a==x else evaluate(a)[0]
+                    yb=y if b==x else evaluate(b)[0]
+                    cols.append([(v-u)/(b[j]-a[j]) for u,v in zip(ya,yb)])
+            else:
+                if derivative_calls>=jacobian_budget:
+                    reason="jacobian_limit";break
+                derivative_calls+=1
+                raw=list(jacobian(physical(x),list(y)))
+                if len(raw)!=n:raise ValueError("jacobian provider column count")
+                for col,width in zip(raw,widths):
+                    col=list(col)
+                    if len(col)!=dimension or any(type(z) not in (int,float) or not math.isfinite(z) for z in col):
+                        raise ValueError("jacobian provider residual dimension or nonfinite value")
+                    scaled=[z*width for z in col]
+                    if not all(math.isfinite(z) for z in scaled):raise ValueError("scaled Jacobian overflow")
+                    cols.append(scaled)
             g=[dot(c,y) for c in cols]
             projected=[v if not ((z<=0 and v>0) or (z>=1 and v<0)) else 0. for z,v in zip(x,g)]
             if max(abs(v) for v in projected)<=tolerance:
@@ -104,7 +128,10 @@ def calibrate(residual, initial, lower, upper, *, budget=150, step=1e-4, toleran
                 reason="stalled";break
         except Limit:
             reason="evaluation_limit";break
-    return {"parameters":physical(x),"objective":cost,"residual":y,"evaluations":calls,"reason":reason,"trace":trace}
+    result={"parameters":physical(x),"objective":cost,"residual":y,"evaluations":calls,"reason":reason,"trace":trace}
+    if jacobian is not None:
+        result["jacobian_evaluations"]=derivative_calls
+    return result
 
 
 def information_2d(columns):
