@@ -28,3 +28,19 @@ endif()
 enable_testing()
 add_test(NAME native_periodic_inverse COMMAND test_periodic_inverse "${CMAKE_CURRENT_BINARY_DIR}/periodic.csv")
 set_tests_properties(native_periodic_inverse PROPERTIES TIMEOUT 180)
+add_executable(test_joint_periodic_inverse test_joint_periodic_inverse.cpp)
+target_include_directories(test_joint_periodic_inverse PRIVATE
+  "${EON_CARDIO0D_SOURCE_DIR}/experimental/native-shooting/include"
+  "${EON_CARDIO0D_SOURCE_DIR}/experimental/hybrid-be-tangent/include"
+  "${EON_CARDIO0D_SOURCE_DIR}/experimental/hybrid/include"
+  "${EON_CARDIO0D_SOURCE_DIR}/experimental/dae/include")
+target_compile_features(test_joint_periodic_inverse PRIVATE cxx_std_17)
+target_link_libraries(test_joint_periodic_inverse PRIVATE eonopt_periodic_core EON::Cardio0D)
+if(MSVC)
+  target_compile_options(test_joint_periodic_inverse PRIVATE /W4 /WX /fp:strict /utf-8)
+  target_compile_definitions(test_joint_periodic_inverse PRIVATE NOMINMAX)
+else()
+  target_compile_options(test_joint_periodic_inverse PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+endif()
+add_test(NAME native_joint_periodic_inverse COMMAND test_joint_periodic_inverse "${CMAKE_CURRENT_BINARY_DIR}/joint-periodic.csv")
+set_tests_properties(native_joint_periodic_inverse PROPERTIES TIMEOUT 180)
