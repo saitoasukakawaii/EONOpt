@@ -376,6 +376,7 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME interface_adjoint COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_interface_adjoint.py)
   add_test(NAME interface_operator COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_interface_operator.py)
+  add_test(NAME interface_trust COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_interface_trust.py)
 endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)

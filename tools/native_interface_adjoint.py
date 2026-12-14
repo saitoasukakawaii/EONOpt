@@ -15,6 +15,7 @@ from pathlib import Path
 from eonopt_run import read_json, write_json, run
 from interface_adjoint import reduced_derivatives
 from interface_operator import ReducedInterfaceOperator
+from interface_trust import bounded_step
 
 
 def gate(ok, why):
@@ -139,7 +140,34 @@ def main():
         "damping":damping,"tangent":jv,"transpose":jt,"normal_action":hv,
         "reference_tangent":ref_jv,"reference_normal_action":ref_hv,
     }
-    report={"schema":1,"reduced_operator_audit":action_audit,"parameters":p,"accepted_pressure_history_pa":q,
+    # Audit one frozen-linearization trust step, not an accepted nonlinear
+    # step. Reuse the existing native partials and fully coupled FD columns.
+    means=[v["prior_mean"] for v in problem["parameters"]]
+    scales=[v["prior_sd"] for v in problem["parameters"]]
+    z=[(a-b)/s for a,b,s in zip(p,means,scales)]
+    lo=[(v["lower"]-m)/s for v,m,s in zip(problem["parameters"],means,scales)]
+    hi=[(v["upper"]-m)/s for v,m,s in zip(problem["parameters"],means,scales)]
+    gz=[a+s*b for a,s,b in zip(z,scales,jt)]
+    def whitened_action(v):
+        hp,_=operator.gauss_newton([s*a for s,a in zip(scales,v)])
+        return [a+s*b for a,s,b in zip(v,scales,hp)]
+    radius=.01
+    sub=bounded_step(z,gz,whitened_action,lo,hi,radius,cg_rtol=1e-8)
+    step=sub["step"]
+    dp=[s*a for s,a in zip(scales,step)]
+    dy=[dot(row,dp) for row in transpose(reference)]
+    reference_prediction=-dot(weights,dy)-dot(z,step)-.5*(dot(dy,dy)+dot(step,step))
+    predicted_error=abs(sub["prediction"]-reference_prediction)/max(
+        1e-15,abs(sub["prediction"]),abs(reference_prediction))
+    gate(all(a-1e-12<=b+c<=d+1e-12 for a,b,c,d in zip(lo,z,step,hi))
+         and norm(step)<=radius*(1.+1e-10),"infeasible reduced trust step")
+    gate(sub["prediction"]>0 and reference_prediction>0 and predicted_error<.02,
+         "reduced trust prediction disagrees with independent coupled FD")
+    trust_audit={"scope":"one frozen-linearization step, no nonlinear trial or acceptance",
+                 "prior_mean":means,"prior_sd":scales,"radius":radius,"subproblem":sub,
+                 "physical_step":dp,"reference_prediction":reference_prediction,
+                 "prediction_relative_error":predicted_error}
+    report={"schema":1,"reduced_trust_audit":trust_audit,"reduced_operator_audit":action_audit,"parameters":p,"accepted_pressure_history_pa":q,
             "replay_observation_error":replay_error,"replay_max_junction_m3":balance,
             "weighted_observation_jacobian_column_relative_errors":column_error,
             "gradient_relative_error":gradient_error,"objective_fd_relative_error":objective_error,
