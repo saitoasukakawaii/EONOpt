@@ -54,3 +54,9 @@ worker processes, partial failure and conservative retry, stale status,
 budget exhaustion, input drift, finalization, view parity and changed
 delivery rejection. Actual target cluster, large-sample convergence and
 physical coupled sensitivity qualification remain separate work.
+
+Before starting workers the lower-level local execution lock also checks
+the approved pending-batch digest; any changed membership fails before
+worker dispatch and does not refund the already reserved upper bound.
+If interruption occurs after the last accepted shard, explicit finalize
+is available directly without retrying a model.

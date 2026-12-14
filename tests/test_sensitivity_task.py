@@ -122,6 +122,22 @@ class Persistent(unittest.TestCase):
         worker.write_text(WORKER+'\n# changed runtime\n')
         self.assertEqual(self.attempts(),0)
 
+    def test_interrupted_after_all_rows_can_finalize_without_dispatch(self):
+        self.setup_task(size=6)
+        self.finish()
+        frozen=task.storage.read(self.root/'task.json')
+        state=task.storage.read(self.root/'state.json')
+        task.storage.write(self.root/'state.json',task.sealed_state(frozen,'running',
+            state['attempt'],state['reserved_row_requests'],batch_index=0))
+        before=self.attempts()
+        s=task.status(self.root)
+        self.assertEqual(s['status'],'ready_to_finalize')
+        self.assertEqual(s['allowed_actions'],['finalize'])
+        with patch.object(runner,'run',side_effect=AssertionError('unexpected dispatch')):
+            result=self.action('finalize')
+            self.assertEqual(result['status']['status'],'finalized')
+            self.assertEqual(self.attempts(),before)
+
     def test_runtime_drift_rejected_before_reservation(self):
         _,worker=self.setup_task()
         before=(self.root/'state.json').read_bytes()

@@ -143,7 +143,9 @@ def status_from(root,task,state,m,p,own_lock=False):
         lo,hi=batches.interval(m,size,i)
         count=sum(key in missing for key in m['row_ids'][lo:hi])
         if count:
-            pending.append({'index':i,'missing_rows':count,'can_reserve':count<=remaining})
+            batch=batches.signed_batch(batches.batch_body(m,p,size,i,missing))
+            pending.append({'index':i,'missing_rows':count,'batch_sha256':batch['batch_sha256'],
+                            'can_reserve':count<=remaining})
     phase=state['phase']
     locked=(not own_lock and (root/'task.lock').exists()) or (root/'shards/.local-execution.lock').exists()
     if locked:
@@ -156,10 +158,12 @@ def status_from(root,task,state,m,p,own_lock=False):
         except (KeyError,OSError):
             good=False
         phase='finalized' if good else 'evidence_changed'
+    elif c['complete']:
+        # All immutable shards may have landed just before interruption.
+        # Explicit finalization must not require another model dispatch.
+        phase='ready_to_finalize'
     elif phase=='running':
         phase='interrupted'
-    elif c['complete']:
-        phase='ready_to_finalize'
     elif reserved and phase!='batch_failed':
         phase='partial'
     allowed=[]
@@ -206,18 +210,22 @@ def operate(root,action,expected,index=None):
             total=state['reserved_row_requests']+reserve
             # Persist the full reservation before dispatch. Failures and
             # interrupted attempts never refund it.
-            storage.write(root/'state.json',sealed_state(task,'running',attempt,total,batch_index=index))
+            batch_sha=matches[0]['batch_sha256']
+            storage.write(root/'state.json',sealed_state(task,'running',attempt,total,batch_index=index,
+                          batch_sha256=batch_sha))
             try:
-                report=local.execute(s,m,p,root/'cache',root/'shards',task['batch_size'],index,task['workers'])
-                require(report['pending_at_start']==reserve and report['unique_requests']<=reserve,
+                report=local.execute(s,m,p,root/'cache',root/'shards',task['batch_size'],index,task['workers'],
+                                     expected_batch_sha256=batch_sha)
+                require(report['batch_sha256']==batch_sha and report['pending_at_start']==reserve and
+                        report['unique_requests']<=reserve,
                         'batch dispatch count changed')
                 phase='partial' if report['complete'] else 'batch_failed'
                 storage.write(root/'state.json',sealed_state(task,phase,attempt,total,
-                              batch_index=index,last_batch=report))
+                              batch_index=index,batch_sha256=batch_sha,last_batch=report))
                 payload=report
             except Exception as exc:
                 storage.write(root/'state.json',sealed_state(task,'batch_failed',attempt,total,
-                              batch_index=index,error_kind=type(exc).__name__))
+                              batch_index=index,batch_sha256=batch_sha,error_kind=type(exc).__name__))
                 raise
         elif action=='finalize':
             c,shards_sha,paths=collect(root,m,p)
