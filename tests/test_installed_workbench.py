@@ -74,7 +74,53 @@ def main():
         invoke("gui_inverse_plan.py","--help")
         invoke("gui_workflow.py","--help")
         invoke("gui_model_map.py","--help")
-        print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
+        # Exercise the relocated GUI-bound controller and workflow, not
+        # only --help. Reuse the same manufactured model specification.
+        sys.path.insert(0,str(tools))
+        import gui_parameters as gp
+        import gui_inverse_plan as planner
+        import gui_view as gui
+        import gui_workflow as workflow
+        cfg={'schema':gp.CONFIG,'parameters':[{'name':'x','quantity':'dimensionless',
+             'unit':'1','solver_unit':'1','lower':.5,'upper':2.,'initial':1.,
+             'scale':'linear','prior_mean':1.,'prior_sd':2.}],
+             'responses':[{'name':'value','quantity':'dimensionless','unit':'1','solver_unit':'1'}],
+             'observations':[{'name':e['name'],'role':e['role'],'responses':[
+                 {'name':'value','unit':'1','value':e['observed'][0],'sigma':e['sigma'][0]}]}
+                 for e in experiments]}
+        specs=[gp.read(work/e['spec']) for e in experiments]
+        contract=gp.compile_config(cfg,specs)
+        req={'schema':planner.REQUEST,'base_contract_sha256':contract['contract_sha256'],
+             'bindings':[{'name':e['name'],'spec':e['spec'],
+                          'spec_sha256':planner.sha((work/e['spec']).read_bytes())} for e in experiments],
+             'options':{'budget':40,'iterations':10,'fd_step':.0001,'gradient_tolerance':1e-7},
+             'max_model_callbacks':46}
+        write('config.json',cfg)
+        write('plan-request.json',req)
+        plan=planner.from_files(work/'config.json',work/'plan-request.json')
+        invoke('gui_inverse_plan.py','build','--config','config.json','--request','plan-request.json',
+               '--problem','bound-problem.json')
+        invoke('gui_inverse_plan.py','prepare','--config','config.json','--request','plan-request.json',
+               '--problem','bound-problem.json','--root','job',
+               '--expected-plan-sha256',plan['plan_sha256'],'--max-total-model-callbacks',46)
+        invoke('inverse_task.py','run','--root','job')
+        invoke('inverse_task.py','verify','--root','job')
+        state=(work/'job/state.json').read_bytes()
+        gate(json.loads(state)['stationary'],'relocated GUI inverse not stationary')
+        invoke('inverse_task.py','run','--root','job')
+        gate((work/'job/state.json').read_bytes()==state,'relocated task replay changed state')
+        write('view-request.json',{'schema':gui.REQUEST,'kind':'inverse-task','evidence':{'root':'job'}})
+        invoke('gui_view.py','build','--request','view-request.json','--view','gui-view.json')
+        view=json.loads((work/'gui-view.json').read_bytes())
+        gate(view['payload']['source']['plan_sha256']==plan['plan_sha256'],'installed plan binding missing')
+        gate(view['payload']['completion']['execution_budget']['remaining_model_callbacks']==0,
+             'installed cumulative budget mismatch')
+        write('workflow-request.json',{'schema':workflow.REQUEST,'entries':[{
+            'model_id':'manufactured','case_id':'inverse','kind':'inverse-task','request':'view-request.json',
+            'expected_envelope_sha256':view['envelope_sha256']}]})
+        invoke('gui_workflow.py','build','--request','workflow-request.json','--workflow','workflow.json')
+        invoke('gui_workflow.py','verify','--request','workflow-request.json','--workflow','workflow.json')
+        print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume and bound workflow PASS")
 
 
 if __name__=="__main__":

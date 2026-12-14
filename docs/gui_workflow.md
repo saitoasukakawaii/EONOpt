@@ -40,5 +40,7 @@ are integrity checks, not signatures. The mapping is NOT an executable
 joint inverse problem: connecting arbitrary heterogeneous maps to the
 native residual/adjoint interface still needs a general native driver.
 No graphical frontend, physical calibration or clinical approval is
-claimed. Unit tests and an actual mixed-provider integration gate are
-registered separately.
+claimed. Unit tests and a mixed-provider integration gate are registered in CTest.
+The latter uses the existing manufactured inverse execution, independent
+sensitivity and pinned periodic fixture evidence. The relocated installed
+workbench also tests the bound plan, budget, independent audit and workflow.
