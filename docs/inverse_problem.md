@@ -73,3 +73,7 @@ stationarity and posterior audits. It uses numerical partials, not a
 full-field coupled adjoint. It may require more evaluations than direct FD
 for three controls; no speedup is claimed. The general JSON CLI remains
 a full-trajectory FD method by default.
+
+### GUI bounded inverse diagnostics
+
+`calibrate_pattern` provides derivative-free coordinate pattern search with the same bounded residual callback contract and explicit evaluation budget; its `step_tolerance` reason is a mesh-size criterion, not a gradient stationarity certificate. `inverse_diagnostics` accepts measurement-weighted Jacobian columns in interval-normalized coordinates, physical interval widths and optional physical Gaussian prior standard deviations. It reports data Fisher information, a scaled one-sided Jacobi SVD/rank, augmented rank and, only when auditable, a physical-coordinate local Gaussian covariance. Rank-deficient or ill-conditioned inversions are not silently regularized. Bounds are not represented by the local Gaussian, and no nonlinear posterior or global identifiability is claimed.
