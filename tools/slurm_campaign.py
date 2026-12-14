@@ -71,7 +71,7 @@ def allocation_flags(spec, ranks, resources):
     return flags
 
 
-def initialize(root, spec, points, workers, ranks, walltime, resources=None):
+def initialize(root, spec, points, workers, ranks, walltime, resources=None, expected_keys=None):
     root = Path(root).resolve()
     if not isinstance(points, list) or not points or not spec.get("deterministic", False):
         raise ValueError("nonempty deterministic campaign required")
@@ -80,6 +80,16 @@ def initialize(root, spec, points, workers, ranks, walltime, resources=None):
     frozen = [numeric(p, len(spec["parameters"])) for p in points]
     if len({digest(canonical(p)) for p in frozen}) != len(frozen):
         raise ValueError("duplicate campaign points")
+    if expected_keys is not None:
+        if (not isinstance(expected_keys, list) or len(expected_keys) != len(frozen) or
+                any(not isinstance(k, str) or not re.fullmatch(r"[0-9a-f]{64}", k)
+                    for k in expected_keys) or len(set(expected_keys)) != len(expected_keys)):
+            raise ValueError("invalid frozen request keys")
+        invariant, _ = request(spec, frozen[0])
+        for point, key in zip(frozen, expected_keys):
+            req = dict(invariant, parameters=dict(zip(spec["parameters"], point)))
+            if digest(canonical(req)) != key:
+                raise ValueError("frozen request identity mismatch at initialization")
     flags = allocation_flags(spec, ranks, resources)
     material = material_identity(spec)
     root.mkdir(parents=True, exist_ok=False)
@@ -88,6 +98,9 @@ def initialize(root, spec, points, workers, ranks, walltime, resources=None):
     write_json(root / "points.json", frozen)
     manifest = {"schema": 1, "id": uuid.uuid4().hex, "count": len(frozen), "workers": workers, "ranks": ranks,
                 "walltime": walltime, "material": material, "spec_sha256": file_digest(root / "spec.json"), "points_sha256": file_digest(root / "points.json"), "submissions": []}
+    if expected_keys is not None:
+        write_json(root / "expected_keys.json", expected_keys)
+        manifest["expected_keys_sha256"] = file_digest(root / "expected_keys.json")
     if resources is not None:
         manifest["resources"] = resources
         manifest["allocation_flags"] = flags
@@ -103,7 +116,25 @@ def load(root):
         raise RuntimeError("campaign resource profile changed")
     if m["material"] != material_identity(spec):
         raise RuntimeError("campaign material or controller changed; create a new campaign")
-    return m, spec, read_json(root / "points.json")
+    points = read_json(root / "points.json")
+    if "expected_keys_sha256" in m:
+        keys = frozen_keys(root, m)
+        if len(keys) != len(points):
+            raise RuntimeError("frozen request key count mismatch")
+    return m, spec, points
+
+def frozen_keys(root, manifest):
+    if "expected_keys_sha256" not in manifest:
+        return None
+    path = root / "expected_keys.json"
+    if file_digest(path) != manifest["expected_keys_sha256"]:
+        raise RuntimeError("frozen request keys changed")
+    keys = read_json(path)
+    if (not isinstance(keys, list) or len(keys) != manifest["count"] or
+            any(not isinstance(k, str) or not re.fullmatch(r"[0-9a-f]{64}", k) for k in keys) or
+            len(set(keys)) != len(keys)):
+        raise RuntimeError("invalid frozen request keys")
+    return keys
 
 def parse_sacct(output, job):
     states = {}
@@ -129,6 +160,9 @@ def row_success(root, index, manifest, spec, points):
     if row.get("status") != "success":
         return False
     receipt = row["receipt"]
+    keys = frozen_keys(root, manifest)
+    if keys is not None and (receipt.get("key") != keys[index] or receipt.get("status") != "success"):
+        raise RuntimeError("receipt does not match frozen request identity")
     if not re.fullmatch(r"[0-9a-f]{64}", receipt["key"]) or not re.fullmatch(r"attempt-[0-9a-f]{32}", receipt["attempt"]):
         raise RuntimeError("invalid campaign receipt path")
     req = root / "runs" / receipt["key"] / receipt["attempt"] / "request.json"
@@ -167,7 +201,13 @@ def status(root, query=subprocess.check_output):
         rows.append({"index": index, "state": state})
     return {"uncertain_submission": uncertain, "rows": rows}
 
-def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.check_output):
+def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.check_output,
+           retry_states=None):
+    if retry_states is not None:
+        if (not retry or not isinstance(retry_states, (list, tuple, set, frozenset)) or
+                not retry_states or any(not isinstance(s, str) or s not in TERMINAL for s in retry_states)):
+            raise ValueError("explicit retry states must be known terminal states")
+        retry_states = set(retry_states)
     root = Path(root).resolve()
     with exclusive(root):
         m, spec, points = load(root)
@@ -176,7 +216,10 @@ def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.
             raise RuntimeError("submission outcome uncertain; reconcile scheduler manually, never blindly resubmit")
         if not retry and m["submissions"]:
             raise RuntimeError("campaign already submitted; use retry")
-        indices = [row["index"] for row in current["rows"] if row["state"] == "UNSUBMITTED" or (retry and row["state"] in TERMINAL)]
+        if retry_states is None:
+            indices = [row["index"] for row in current["rows"] if row["state"] == "UNSUBMITTED" or (retry and row["state"] in TERMINAL)]
+        else:
+            indices = [row["index"] for row in current["rows"] if row["state"] in retry_states]
         if not indices:
             return {"submitted": False, "status": current}
         # Unique submission intent is durable before sbatch. On ambiguous errors
@@ -243,7 +286,13 @@ def worker(root, index):
             allocation = allocation_receipt(m.get("resources"), m["ranks"], spec.get("threads",1), index, os.environ)
             if allocation is not None:
                 row["allocation"] = allocation
+            keys = frozen_keys(root, m)
+            if keys is not None and digest(canonical(request(spec, points[index])[0])) != keys[index]:
+                raise RuntimeError("worker runtime differs from frozen request")
             receipt = run(spec, points[index], root / "runs")
+            if keys is not None and (receipt.get("key") != keys[index] or
+                    digest(canonical(request(spec, points[index])[0])) != keys[index]):
+                raise RuntimeError("worker runtime or receipt differs from frozen request")
         except Exception as e:
             write_json(root / "rows" / f"{index}.json", {**row, "status": "failed", "error": str(e)})
             raise
