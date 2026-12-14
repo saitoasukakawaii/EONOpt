@@ -444,3 +444,13 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME gui_view_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_view.py)
   add_test(NAME gui_view_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_view_integration.py)
 endif()
+
+# EOPT-155F: declared physical-unit parameter and response contract.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/gui_parameters.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/gui_parameters.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME gui_parameter_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_parameters.py)
+  add_test(NAME gui_parameter_native COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_parameters_native.py $<TARGET_FILE:eonopt_cli>)
+endif()
