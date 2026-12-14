@@ -192,9 +192,9 @@ if(EONOPT_INSTALL_PYTHON_TOOLS)
     tools/interface_adjoint.py tools/replay_sensitivity.py tools/audit_inverse.py
     tools/slurm_campaign.py tools/slurm_allocation.py tools/slurm_rank_probe.py
     tools/solver_adapter.py tools/design_receipts.py tools/collect_design_responses.py
-    tools/sensitivity_batches.py tools/local_sensitivity.py tools/slurm_sensitivity.py tools/sensitivity_delivery.py tools/sensitivity_reference.py tools/sensitivity_audit.py tools/sensitivity_sampling.py tools/sensitivity_uncertainty.py tools/sensitivity_growth.py tools/sensitivity_extension.py tools/sensitivity_multifidelity.py tools/sensitivity_fidelity_report.py
+    tools/sensitivity_batches.py tools/local_sensitivity.py tools/slurm_sensitivity.py tools/sensitivity_delivery.py tools/sensitivity_reference.py tools/sensitivity_audit.py tools/sensitivity_sampling.py tools/sensitivity_uncertainty.py tools/sensitivity_growth.py tools/sensitivity_extension.py tools/sensitivity_multifidelity.py tools/sensitivity_fidelity_report.py tools/sensitivity_view.py
     DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
-  install(FILES docs/inverse_problem.md docs/inverse_task.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md docs/sensitivity_audit.md docs/sensitivity_sampling.md docs/sensitivity_extension.md docs/sensitivity_multifidelity.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+  install(FILES docs/inverse_problem.md docs/inverse_task.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md docs/sensitivity_audit.md docs/sensitivity_sampling.md docs/sensitivity_extension.md docs/sensitivity_multifidelity.md docs/sensitivity_view.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
@@ -212,6 +212,7 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME sensitivity_extension COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sensitivity_extension.py $<TARGET_FILE:eonopt_cli>)
   add_test(NAME sensitivity_multifidelity_core COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/tools" ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_multifidelity_core.py)
   add_test(NAME sensitivity_fidelity_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fidelity_report.py $<TARGET_FILE:eonopt_cli>)
+  add_test(NAME sensitivity_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sensitivity_view.py --native-cli $<TARGET_FILE:eonopt_cli>)
 endif()
 
 if(BUILD_TESTING)
