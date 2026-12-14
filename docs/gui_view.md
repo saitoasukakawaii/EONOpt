@@ -95,3 +95,19 @@ stationarity changes. This is not a new physical or clinical validation.
 The existing real manufactured task test relocates its already completed
 workspace, checks projection parity, rejects changed raw evidence and
 prohibits preflight or solver dispatch. CI validation is required.
+
+Local archived-evidence replay (EOPT-160B): the real single-resistance
+artifact 16746150012 and new two-resistance artifact 16747873426 were
+read from fresh temporary directories. The exact new provider and
+independent receipt and conservation modules were used with the required
+read-only controller/projection function excerpts and GUI size constant;
+this was a direct provider build test, not a complete installed facade
+or repository test. Both projections matched the original parameters,
+training/holdout endpoints, objectives and covariance; repeated builds
+were identical; input file hashes were unchanged; swapped specs and
+corrupted raw responses were rejected. The two-resistance case additionally
+passed conservation replay on all 47 raw native evaluations (3 references
+and 44 inverse evaluations) and the analytic 2x2 covariance/condition
+comparison. No native solver was invoked in this replay. See
+`docs/evidence/eopt-160b-archived-views.json` for the artifact and source
+identities. Full exact-head CTest/installation/facade coverage is pending.
