@@ -506,3 +506,12 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME gui_inverse_plan COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_inverse_plan.py)
   add_test(NAME gui_inverse_plan_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_inverse_plan_integration.py)
 endif()
+
+# EOPT-156E/F/G: auditable workflow and heterogeneous model map.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/gui_workflow.py tools/gui_model_map.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/gui_workflow.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME gui_workflow_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_workflow.py)
+endif()

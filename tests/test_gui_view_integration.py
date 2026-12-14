@@ -8,6 +8,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import gui_view as gui
+import gui_workflow as workflow
 
 
 def write(path, value):
@@ -36,6 +37,49 @@ class ProviderIntegration(unittest.TestCase):
                 self.assertEqual(gui.verify(request, output), result)
                 self.assertTrue(result['payload']['completion']['stationary'])
                 self.assertEqual((job/'state.json').read_bytes(), before)
+                # Aggregate the actual inverse evidence with independent
+                # sensitivity and pinned joint-periodic fixture views.
+                import design_receipts as dr
+                import sensitivity_uncertainty as uncertainty
+                from test_sensitivity_view import fixture
+                binary=root/'fixture-bin'
+                binary.write_bytes(b'fixture')
+                points=[[0,0],[1,1],[1,1],[0,0],[1,0],[0,1],[0,1],[1,0]]
+                space,manifest,plan,shards,receipt=fixture(binary,b'x 0 1 linear\ny 0 1 linear\n',
+                    'sobol',points,[[x+2*y,3*x-y] for x,y in points])
+                sampling=uncertainty.report(space,manifest,plan,shards,receipt,replicates=100,seed=3)
+                (root/'space.txt').write_bytes(space)
+                for name,value in (('manifest',manifest),('plan',plan),('receipt',receipt),
+                                   ('shard',shards[0]),('sampling',sampling)):
+                    write(root/(name+'.json'),value)
+                sensitivity_request=root/'sensitivity-request.json'
+                write(sensitivity_request,{'schema':gui.REQUEST,'kind':'sensitivity','evidence':{
+                    'space':'space.txt','manifest':'manifest.json','plan':'plan.json','receipt':'receipt.json',
+                    'shards':['shard.json'],'sampling':'sampling.json'}})
+                entries=[('inverse-task',request),('sensitivity',sensitivity_request)]
+                if (ROOT/'integrations/cardio_periodic/joint_periodic_view.py').is_file():
+                    sys.path.insert(0,str(ROOT/'integrations/cardio_periodic'))
+                    self.addCleanup(sys.path.pop,0)
+                    from test_audit_joint_periodic import encode, fixture as joint_fixture
+                    summary,rows=map(encode,joint_fixture())
+                    (root/'summary.csv').write_bytes(summary)
+                    (root/'rows.csv').write_bytes(rows)
+                    joint_request=root/'joint-request.json'
+                    write(joint_request,{'schema':gui.REQUEST,'kind':'joint-periodic',
+                                         'evidence':{'summary':'summary.csv','rows':'rows.csv'}})
+                    entries.append(('joint-periodic',joint_request))
+                with patch.object(dr,'native',side_effect=AssertionError('unexpected native dispatch')):
+                    bundle_request,bundle=root/'workflow-request.json',root/'workflow.json'
+                    manifest_entries=[]
+                    for kind,path in entries:
+                        e=gui.build(path,bundle)
+                        manifest_entries.append({'model_id':'synthetic','case_id':kind,'kind':kind,
+                            'request':path.name,'expected_envelope_sha256':e['envelope_sha256']})
+                    write(bundle_request,{'schema':workflow.REQUEST,'entries':manifest_entries})
+                    built=workflow.build(bundle_request,bundle)
+                    gui.publish(bundle,built)
+                    self.assertEqual(workflow.verify(bundle_request,bundle),built)
+                    self.assertEqual([e['kind'] for e in built['entries']],[k for k,_ in entries])
                 report = task.read(job/'run/inverse_report.json')
                 path = job/'run/evaluations'/report['evaluation_receipts'][0]['key']
                 receipt = task.read(path/'success.json')
