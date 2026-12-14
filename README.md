@@ -69,3 +69,7 @@ Use the [response collection workbench](docs/response_collection.md) to bind a s
 ### Fixed pending sensitivity batches (EOPT-126–128)
 
 The [pending-batch workbench](docs/sensitivity_batches.md) exports only missing rows from fixed native-order intervals and validates partial worker responses against the trusted batch before publishing a no-clobber shard. It does not submit jobs or run a solver.
+
+### Local sensitivity execution (EOPT-129–130)
+
+The [local execution controller](docs/local_sensitivity.md) binds the effective external solver request identity, evaluates only pending rows with bounded concurrency, and publishes successful response shards incrementally using the existing verified deterministic cache. Failed rows remain pending for explicit recovery. No automatic scheduler submission or production-cluster qualification is claimed.
