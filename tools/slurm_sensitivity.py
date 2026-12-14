@@ -63,6 +63,9 @@ def initialize(root, manifest, plan, spec, shards, size, index, workers,
     value = binding(manifest, plan, batch, groups)
     # The campaign is not dispatchable via this wrapper until binding exists.
     batches.publish_shard(root / 'binding.json', value)
+    frozen_manifest = campaign.read_json(root / 'manifest.json')
+    frozen_manifest['sensitivity_binding_sha256'] = dr.file_digest(root / 'binding.json')
+    campaign.write_json(root / 'manifest.json', frozen_manifest)
     return {'initialized': True, 'pending_rows': len(batch['rows']), 'tasks': len(groups),
             'campaign': str(root)}
 
@@ -71,6 +74,8 @@ def load_binding(root, manifest, plan):
     root = Path(root).resolve(strict=True)
     m, spec, points = campaign.load(root)
     invariant = identity(manifest, plan, spec)
+    require(m.get('sensitivity_binding_sha256') == dr.file_digest(root / 'binding.json'),
+            'sensitivity binding mismatch')
     saved = collection.read_json(root / 'binding.json')
     require(isinstance(saved, dict), 'invalid sensitivity binding')
     batch = saved.get('batch')
