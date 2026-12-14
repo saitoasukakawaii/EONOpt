@@ -191,14 +191,15 @@ if(EONOPT_INSTALL_PYTHON_TOOLS)
     tools/eonopt_run.py tools/calibration.py tools/inverse_problem.py
     tools/interface_adjoint.py tools/replay_sensitivity.py tools/audit_inverse.py
     tools/slurm_campaign.py tools/slurm_allocation.py tools/slurm_rank_probe.py
-    tools/solver_adapter.py tools/design_receipts.py
+    tools/solver_adapter.py tools/design_receipts.py tools/collect_design_responses.py
     DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
-  install(FILES docs/inverse_problem.md docs/design_receipts.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+  install(FILES docs/inverse_problem.md docs/design_receipts.md docs/response_collection.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME cli COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py $<TARGET_FILE:eonopt_cli>)
   add_test(NAME design_receipts COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_design_receipts.py $<TARGET_FILE:eonopt_cli>)
+  add_test(NAME response_collection COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_collect_design_responses.py $<TARGET_FILE:eonopt_cli>)
 endif()
 
 if(BUILD_TESTING)
