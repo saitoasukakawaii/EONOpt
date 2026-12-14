@@ -77,3 +77,7 @@ The [local execution controller](docs/local_sensitivity.md) binds the effective 
 ### Slurm sensitivity execution (EOPT-131–132)
 
 The [Slurm sensitivity controller](docs/slurm_sensitivity.md) binds pending native row IDs to frozen deterministic array requests, reuses the existing durable scheduler ledger, imports verified partial receipts and retries only explicitly selected terminal states. Actual target-cluster qualification remains separate.
+
+### Sensitivity campaign delivery (EOPT-133–135)
+
+[Finalize and independently verify](docs/sensitivity_delivery.md) complete local or Slurm response campaigns with their evaluation identity, native statistical results and canonical response digests. No additional physical solves are needed.
