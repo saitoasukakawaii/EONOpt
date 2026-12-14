@@ -65,3 +65,7 @@ For out-of-order parallel solver responses, use the [design receipt workbench](d
 ### Resumable response collection (EOPT-123–125)
 
 Use the [response collection workbench](docs/response_collection.md) to bind a sensitivity design to a declared evaluation identity and ordered output schema, collect immutable response shards from parallel workers, identify missing rows, reject conflicting duplicates, and atomically publish a complete table for the existing native replay. Collection does not invoke the physical solver or recompute accepted samples.
+
+### Fixed pending sensitivity batches (EOPT-126–128)
+
+The [pending-batch workbench](docs/sensitivity_batches.md) exports only missing rows from fixed native-order intervals and validates partial worker responses against the trusted batch before publishing a no-clobber shard. It does not submit jobs or run a solver.
