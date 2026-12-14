@@ -88,7 +88,10 @@ jobs:
           source=os.environ['SOURCE_SHA']
           if git('rev-parse','HEAD')!=source:
               raise ValueError('tested checkout mismatch')
-          parents=git('show','-s','--format=%P','HEAD').split()
+          # Raw commit headers preserve parent identities even in a
+          # depth-one checkout; git log/show suppress shallow parents.
+          header=git('cat-file','-p','HEAD').split('\n\n',1)[0]
+          parents=[line[7:] for line in header.splitlines() if line.startswith('parent ')]
           for run in manifest['runs']:
               if run['head_sha']==source:
                   continue
