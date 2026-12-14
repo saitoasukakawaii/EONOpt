@@ -18,6 +18,9 @@ Example request:
 Kinds and exact evidence members:
 
 - inverse-task: root, the completed external inverse task directory.
+- archived-inverse: root, problem and specs (experiment-name to archived spec path map),
+  for a quiescent relocated inverse task; no executable or original checkout required.
+- native-periodic: root, the archived native JSON task with algebra audit.
 - sensitivity: space, manifest, plan, receipt; at least one of shards
   (a list of paths) or shards_dir; optional sampling report path.
 - joint-periodic: summary and rows, the original fixture CSV evidence.
@@ -67,3 +70,44 @@ joint fixture test once that source is present. These integration tests
 and relocated install smoke are pending full CI: local GitHub clone was
 blocked by DNS. No historical physical simulations were rerun. No actual
 graphical frontend or clinical qualification is claimed.
+
+## EOPT-160B — relocated inverse GUI view
+
+An archived-inverse request, relative to the relocated evidence directory:
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"archived-inverse","evidence":{"root":"job","problem":"problem.json","specs":{"train":"train.json","holdout":"holdout.json"}}}
+
+Use the usual gui_view build/verify commands or archived_inverse_view.py.
+The independent receipt auditor receives explicit relocated specification
+paths but the original hashed problem bytes and recorded absolute paths
+remain unchanged. The provider rechecks manifest/state, problem, specs,
+report and audit, independently recomputes receipt/FD algebra, compares
+rank, stationarity and numeric diagnostics, then reconstructs endpoint
+predictions and the standard covariance projection. It uses the archived
+completion state only after replay checks. The new payload schema and
+qualification distinguish archived replay from live runtime preflight.
+No executable is launched, original path resolved for execution, lock
+created, or task modified. A quiescent immutable archive is required;
+this is not protection against a hostile concurrent writer. Exact
+view verification assumes a consistent arithmetic runtime; numeric
+audit comparisons have explicit tolerances and still fail if rank or
+stationarity changes. This is not a new physical or clinical validation.
+The existing real manufactured task test relocates its already completed
+workspace, checks projection parity, rejects changed raw evidence and
+prohibits preflight or solver dispatch. CI validation is required.
+
+Local archived-evidence replay (EOPT-160B): the real single-resistance
+artifact 16746150012 and new two-resistance artifact 16747873426 were
+read from fresh temporary directories. The exact new provider and
+independent receipt and conservation modules were used with the required
+read-only controller/projection function excerpts and GUI size constant;
+this was a direct provider build test, not a complete installed facade
+or repository test. Both projections matched the original parameters,
+training/holdout endpoints, objectives and covariance; repeated builds
+were identical; input file hashes were unchanged; swapped specs and
+corrupted raw responses were rejected. The two-resistance case additionally
+passed conservation replay on all 47 raw native evaluations (3 references
+and 44 inverse evaluations) and the analytic 2x2 covariance/condition
+comparison. No native solver was invoked in this replay. See
+`docs/evidence/eopt-160b-archived-views.json` for the artifact and source
+identities. Full exact-head CTest/installation/facade coverage is pending.

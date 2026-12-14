@@ -2,6 +2,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,44 @@ class AuditTest(unittest.TestCase):
             report['posterior']['covariance']=[[1/4.25]];write(r/'inverse_report.json',report)
             raw=next((r/'evaluations').glob('*/attempt-*/responses.json'));raw.write_text('{"responses":[999]}')
             with self.assertRaises(ValueError):audit(p,r)
+
+    def test_relocated_archive_without_rewriting_problem(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/'original';root.mkdir()
+            p,r,report=self.fixture(root)
+            config=json.loads(p.read_text())
+            for exp in config['experiments']:
+                exp['spec']=str(root/exp['spec'])
+            write(p,config)
+            report['identity']['problem_sha256']=sha(p)
+            write(r/'inverse_report.json',report)
+            write(r/'problem_identity.json',report['identity'])
+            expected=audit(p,r)
+            moved=Path(d)/'relocated archive'
+            shutil.move(str(root),str(moved))
+            p=moved/'problem.json';r=moved/'inverse'
+            old=p.read_bytes()
+            mapping={name:moved/(name+'.json') for name in ('train','holdout')}
+            with self.assertRaises(OSError):
+                audit(p,r)
+            self.assertEqual(audit(p,r,archived_specs=mapping),expected)
+            self.assertEqual(p.read_bytes(),old)
+            # Explicit map must not silently substitute another experiment.
+            bad=dict(mapping,train=mapping['holdout'])
+            with self.assertRaisesRegex(ValueError,'spec identity mismatch'):
+                audit(p,r,archived_specs=bad)
+            with self.assertRaisesRegex(ValueError,'archived spec layout'):
+                audit(p,r,archived_specs={'train':mapping['train']})
+
+    def test_holdout_optimization_leakage(self):
+        with tempfile.TemporaryDirectory() as d:
+            p,r,report=self.fixture(Path(d))
+            rec=next(x for x in report['evaluation_receipts'] if x['purpose']=='initial_holdout')
+            rec['purpose']='optimization'
+            write(r/'inverse_report.json',report)
+            write(r/'progress.json',report['evaluation_receipts'])
+            with self.assertRaisesRegex(ValueError,'training/holdout receipt purpose'):
+                audit(p,r)
 
     def test_rank_is_not_prior_rank(self):
         self.assertEqual(rank_columns([[1.,2.],[2.,4.]])[0],1)

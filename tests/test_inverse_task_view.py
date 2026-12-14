@@ -1,4 +1,5 @@
 import copy
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -97,7 +98,8 @@ class ActualTaskView(unittest.TestCase):
         import inverse_task as task
         from test_inverse_task_integration import TaskIntegration
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder)/'original'
+            root.mkdir()
             problem, _ = TaskIntegration().fixture(root)
             work = root/'job'
             task.prepare(problem, work)
@@ -126,9 +128,50 @@ class ActualTaskView(unittest.TestCase):
                 report = task.read(work/'run/inverse_report.json')
                 folder = work/'run/evaluations'/report['evaluation_receipts'][0]['key']
                 receipt = task.read(folder/'success.json')
-                (folder/receipt['attempt']/'responses.json').write_text('{"responses":[99]}', encoding='ascii')
+                raw=folder/receipt['attempt']/'responses.json'
+                original=raw.read_bytes()
+                raw.write_text('{"responses":[99]}', encoding='ascii')
                 with self.assertRaisesRegex(ValueError, 'hash mismatch'):
                     view.build(work)
+                raw.write_bytes(original)
+            # Reuse the same completed run. The original workspace no
+            # longer exists, and the archived provider must not preflight
+            # or dispatch any executable.
+            import archived_inverse_view as archive
+            import gui_view as gui
+            moved=root.parent/'relocated archive'
+            shutil.move(str(root),str(moved))
+            self.assertFalse(root.exists())
+            job=moved/'job'
+            request=moved/'archive-request.json'
+            request.write_bytes(gui.canonical({'schema':gui.REQUEST,'kind':'archived-inverse',
+                'evidence':{'root':'job','problem':'problem.json',
+                            'specs':{'train':'train.json','holdout':'holdout.json'}}}))
+            result_path=moved/'archived-view.json'
+            state_bytes=(job/'state.json').read_bytes()
+            problem_bytes=(moved/'problem.json').read_bytes()
+            with patch.object(task,'snapshot',side_effect=AssertionError('unexpected preflight')), \
+                 patch.object(task,'execute',side_effect=AssertionError('unexpected model dispatch')):
+                result=gui.build(request,result_path)
+                gui.publish(result_path,result)
+                self.assertEqual(gui.verify(request,result_path),result)
+                payload=result['payload']
+                self.assertEqual(payload['qualification'],'relocated_receipt_and_finite_difference_audit')
+                self.assertEqual(payload['parameters'],v['parameters'])
+                self.assertEqual(payload['experiments'],v['experiments'])
+                self.assertFalse(payload['archive_replay']['runtime_preflight_performed'])
+                self.assertEqual((job/'state.json').read_bytes(),state_bytes)
+                self.assertEqual((moved/'problem.json').read_bytes(),problem_bytes)
+                self.assertFalse((job/'task.lock').exists())
+                with self.assertRaisesRegex(ValueError,'hash mismatch'):
+                    archive.build(job,moved/'problem.json',{'train':moved/'holdout.json',
+                                                           'holdout':moved/'train.json'})
+                with self.assertRaisesRegex(ValueError,'aliases evidence'):
+                    gui.build(request,job/'view.json')
+                raw=job/'run/evaluations'/report['evaluation_receipts'][0]['key']/receipt['attempt']/'responses.json'
+                raw.write_text('{"responses":[99]}',encoding='ascii')
+                with self.assertRaisesRegex(ValueError,'hash mismatch'):
+                    gui.verify(request,result_path)
 
 
 if __name__ == '__main__':

@@ -541,9 +541,10 @@ endif()
 
 # EOPT-160: offline qualification receipt contract.
 if(EONOPT_INSTALL_PYTHON_TOOLS)
-  install(FILES tools/release_qualification.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES tools/release_qualification.py tools/archive_native_conservation.py tools/archived_inverse_view.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
   install(FILES docs/release_qualification.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME release_qualification_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_qualification.py)
+  add_test(NAME archive_native_conservation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archive_native_conservation.py)
 endif()

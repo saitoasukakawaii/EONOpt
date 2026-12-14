@@ -14,6 +14,7 @@ REQUEST_LIMIT = 1024 * 1024
 VIEW_LIMIT = 64 * 1024 * 1024
 PROVIDERS = {
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
+    'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
     'native-periodic': ('native_periodic_task', 'eonopt.native-periodic-view.v1'),
     'sensitivity': ('sensitivity_view', 'eonopt.sensitivity-view.v1'),
     'joint-periodic': ('joint_periodic_view', 'eonopt.joint-periodic-view.v1'),
@@ -80,6 +81,11 @@ def resolve_request(request_path, output):
     if kind in ('inverse-task','native-periodic'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
+    if kind == 'archived-inverse':
+        require(set(evidence)=={'root','problem','specs'} and isinstance(evidence['specs'],dict)
+                and 1<=len(evidence['specs'])<=64,'invalid archived inverse evidence fields')
+        return kind, {'root':path(evidence['root'],True),'problem':path(evidence['problem']),
+                      'specs':{name:path(value) for name,value in evidence['specs'].items()}}
     if kind == 'joint-periodic':
         require(set(evidence) == {'summary', 'rows'}, 'invalid joint evidence fields')
         return kind, {k: path(evidence[k]) for k in ('summary', 'rows')}
@@ -100,6 +106,8 @@ def audit_payload(kind, args):
     module = provider(kind)
     if kind in ('inverse-task','native-periodic'):
         return module.build(args['root'])
+    if kind == 'archived-inverse':
+        return module.build(**args)
     if kind == 'joint-periodic':
         return module.build(module.audit.bounded(args['summary']), module.audit.bounded(args['rows']))
     paths = module.delivery.shard_paths(args['shards'], args['shards_dir'])

@@ -15,9 +15,43 @@ identity, archived task/result/audit hashes, re-audits the native periodic
 rows and GUI view, verifies the training-only sample receipt and raw
 multi-coupled field/response hashes and endpoint values, and checks
 predeclared recovery, condition, rank, covariance, budget and objective
-gates. The multi-coupled evidence was independently audited on its original
-runtime during the numerical CI; the offline gate does not re-run that
-native conservation or solver kernel. Hashes are not signatures.
+gates.
+
+## EOPT-160A: relocated raw numerical replay
+
+The offline gate additionally reconstructs each native inventory and
+junction balance from archived exchange/ledger CSVs, checks the full
+time horizon, staged input and request digests, reference observation
+identity, and recomputes the independent inverse receipt audit using
+explicit archived specification paths. Original problem bytes and
+request identities are never rewritten to achieve relocation. The
+recomputed data rank, projected gradient, covariance inverse residual,
+condition and covariance summary are checked against the archived
+acceptance record. The independent receipt audit rejects any optimizer
+or sensitivity record attributed to a held-out experiment. The native
+sensitivity sample is also bound to the approved fit request and exact
+sample coordinates. No executable, native solver or original checkout
+path is needed for these offline checks. Hashes are not signatures.
+
+Six standalone conservation regression methods ran locally, with
+exact Git blobs c3283ff3fa889dc49ee8c71ce101c779d9f72404 (source)
+and 5756885443f09042ac452e514c8c3d2fd8ee214e (test). The relocated inverse receipt audit also passed all four regression
+methods with exact source/test blobs
+abc073ed2a10b5f5da2e934b19dd47e8aeda4d5f /
+5041565abfd6a69e760179ff172a3439d78d2e0d.
+
+The prior successful single-resistance CI archive (run 49273205187,
+artifact 16746150012) was actually downloaded and re-audited locally
+without executing archived programs or launching a native solver.
+All 18 native cases (2 reference plus 16 inverse evaluations) passed
+raw SHA-256 and independent conservation replay; the relocated
+receipt audit matched the original audit exactly, with 18 verified
+receipts, 16 unique evaluations, data rank 1, projected gradient
+5.310484745946198e-08 and covariance inverse residual 0. The exact
+artifact SHA-256 and measured maxima are recorded in the companion
+receipt at docs/evidence/eopt-160a-single-resistance-reaudit.json. This does not establish the new two-parameter case or
+complete same-source release gate; both still require their own CI.
+No historical physical simulation rerun.
 
 An emitted qualification receipt marks only the declared synthetic scope.
 production_release_approved is deliberately false. Actual GUI frontend
