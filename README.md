@@ -87,3 +87,5 @@ Independent offline sensitivity statistics audit: [EOPT-136–138](docs/sensitiv
 Offline [sampling uncertainty and convergence diagnostics](docs/sensitivity_sampling.md) (EOPT-139–141): paired-block/trajectory percentile intervals, nested-prefix estimates and audited report identities, without extra physical evaluations.
 
 [EOPT-142–143: checked nested design growth](docs/sensitivity_extension.md) extends a complete audited campaign, preserving old deterministic responses with verified row remapping and explicit additional-row budgets.
+
+[EOPT-144–145: nested two-fidelity Sobol analysis](docs/sensitivity_multifidelity.md) compares actual paired fidelities, supplies an explicitly exploratory moment-difference estimate, and bounds additional high-fidelity whole-block rows by declared row/cost budgets.
