@@ -292,6 +292,7 @@ int main(int argc,char** argv)try{
         out["prior_objective"]=.5*opt::trust_detail::dot(result.prior.residual,result.prior.residual);
         out["map_objective"]=optimizer.value;
         out["projected_gradient"]=optimizer.projected_gradient;
+        out["roundoff_polish_steps"]=static_cast<Json::UInt>(optimizer.roundoff_polish_steps);
         out["training_model_callbacks"]=static_cast<Json::UInt>(fit.fit.model_evaluations);
         out["holdout_model_callbacks"]=out["holdout_experiments"];
         out["training_costs"]=costs(result.data);out["holdout_costs"]=costs(held);

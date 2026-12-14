@@ -32,6 +32,51 @@ void negative_curvature(){
     auto a=trust_newton(fg,[](const Vector&,const Vector& d){return Vector{-d[0],d[1]};},{.1,0.},{-1.,-1.},{1.,1.});
     gate(a.stop==TrustStop::stationary&&a.x[0]==1.&&a.negative_curvature>0&&a.value==-.5,"negative curvature trust boundary");
 }
+void roundoff_polishing(){
+    // The reduction from this point to the exact minimizer is 2e-17,
+    // below one ulp of the nonzero objective. Gradients are still resolved.
+    const double center=.5,start=center-1e-10,curvature=4000.,offset=1.447;
+    const Vector lo{0.},hi{1.};
+    TrustValueGradient fg=[&](const Vector& x,Vector& g){
+        const double d=x[0]-center;g={curvature*d};return offset+.5*curvature*d*d;
+    };
+    TrustHessianAction h=[&](const Vector&,const Vector& v){return Vector{curvature*v[0]};};
+    TrustOptions o;
+    const auto old=trust_newton(fg,h,{start},lo,hi,o);
+    gate(old.stop==TrustStop::radius_limit&&old.projected_gradient>o.gradient_tolerance&&
+         old.roundoff_polish_steps==0,"default strict descent remains unchanged");
+    o.roundoff_polish=true;
+    auto polished=trust_newton(fg,h,{start},lo,hi,o);
+    gate(polished.stop==TrustStop::stationary&&polished.projected_gradient<=o.gradient_tolerance&&
+         polished.x[0]==center&&polished.roundoff_polish_steps==1&&polished.evaluations==2,
+         "resolved gradient polish at indistinguishable objective");
+    // An objective difference of one ulp need not have a reliable sign.
+    TrustValueGradient noisy=[&](const Vector& x,Vector& g){
+        const double value=fg(x,g);
+        return x[0]>=center?std::nextafter(value,std::numeric_limits<double>::infinity()):value;
+    };
+    polished=trust_newton(noisy,h,{start},lo,hi,o);
+    gate(polished.stop==TrustStop::stationary&&polished.roundoff_polish_steps==1&&
+         polished.projected_gradient<=o.gradient_tolerance,"one-ulp objective perturbation");
+    // A materially uphill trial, or a flat objective without a resolved
+    // gradient improvement, must still be rejected.
+    TrustValueGradient uphill=[&](const Vector& x,Vector& g){
+        const double value=fg(x,g);return x[0]>start?value+1e-6:value;
+    };
+    const auto rejected=trust_newton(uphill,h,{start},lo,hi,o);
+    gate(rejected.stop==TrustStop::radius_limit&&rejected.x[0]==start&&
+         rejected.roundoff_polish_steps==0,"reject material objective increase");
+    const auto flat=trust_newton([](const Vector&,Vector& g){g={-4e-7};return 1.;},
+                                 h,{start},lo,hi,o);
+    gate(flat.stop==TrustStop::radius_limit&&flat.roundoff_polish_steps==0,
+         "reject unresolved projected gradient improvement");
+    o.max_evaluations=1;
+    const auto limited=trust_newton(fg,h,{start},lo,hi,o);
+    gate(limited.stop==TrustStop::evaluation_limit&&limited.evaluations==1&&
+         limited.roundoff_polish_steps==0,"polishing must respect evaluation budget");
+    std::cout<<"ROUNDOFF_POLISH projected="<<polished.projected_gradient
+             <<" steps="<<polished.roundoff_polish_steps<<'\n';
+}
 void rosenbrock(){
     TrustValueGradient fg=[](const Vector& x,Vector& g){const double a=10*(x[1]-x[0]*x[0]),b=1-x[0];g={-20*x[0]*a-b,10*a};return .5*(a*a+b*b);};
     TrustHessianAction gn=[](const Vector& x,const Vector& d){const double j=-20*x[0]*d[0]+10*d[1];return Vector{-20*x[0]*j+d[0],10*j};};
@@ -44,4 +89,4 @@ void rosenbrock(){
     rejects([&]{trust_newton([](const Vector&,Vector& g){g[0]=1.;return 0.;},gn,{0.,0.},{-2.,-1.},{2.,3.},o);});
 }
 }
-int main(){try{quadratic();negative_curvature();rosenbrock();std::cout<<"TRUST_NEWTON PASS\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{quadratic();negative_curvature();rosenbrock();roundoff_polishing();std::cout<<"TRUST_NEWTON PASS\n";}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

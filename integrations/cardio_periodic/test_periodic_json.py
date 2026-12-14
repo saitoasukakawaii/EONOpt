@@ -118,6 +118,12 @@ class JsonDriver(unittest.TestCase):
         self.assertAlmostEqual(v['map_objective'],v['training_objective']+v['prior_objective'],places=10)
         x=v['parameters'][0]['value']
         self.assertAlmostEqual(v['prior_residual'][0],(x-1.8*UNIT)/(.2*UNIT),places=10)
+        # Independent high-precision affine BE oracle of the original
+        # nonzero MAP minimum; the original strict KKT gate is unchanged.
+        self.assertLessEqual(v['projected_gradient'],request['options']['gradient_tolerance'])
+        self.assertAlmostEqual(x/UNIT,2.1308994364044705,places=7)
+        self.assertAlmostEqual(v['map_objective'],1.447394838864409,places=10)
+        self.assertLessEqual(v['roundoff_polish_steps'],v['training_model_callbacks'])
         import native_periodic_sample as sample
         import eonopt_run as runner
         with tempfile.TemporaryDirectory(prefix='native periodic sample ') as d:
