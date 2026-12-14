@@ -71,9 +71,8 @@ struct PeriodicJointResult {
     JointLinearization holdout;
     std::size_t holdout_model_evaluations;
 };
-inline PeriodicJointResult fit_periodic_models(ParameterSpace space,
-        std::vector<PeriodicExperiment> experiments,const Vector& initial,
-        std::size_t training_budget,std::size_t holdout_budget,const TrustOptions& options={}){
+inline ScaledJointProblem make_periodic_problem(ParameterSpace space,
+        std::vector<PeriodicExperiment> experiments){
     std::vector<JointExperiment> bound;
     bound.reserve(experiments.size());
     for(auto& e:experiments){
@@ -81,15 +80,29 @@ inline PeriodicJointResult fit_periodic_models(ParameterSpace space,
         bound.push_back(bind_periodic(std::move(e.name),e.role,std::move(e.model),
                                      e.bindings,rows,e.weight));
     }
-    const ScaledJointProblem problem(std::move(space),std::move(bound));
+    return ScaledJointProblem(std::move(space),std::move(bound));
+}
+inline void validate_periodic_budget(const ScaledJointProblem& problem,
+        std::size_t training_budget,std::size_t holdout_budget,const TrustOptions& options){
     const auto& unit=problem.unit_problem();
     const auto held=unit.holdout_count();
     require(held>0&&holdout_budget>=held&&training_budget>=unit.training_count()&&
             options.max_evaluations>0,"Insufficient periodic training or holdout budget");
+}
+inline PeriodicJointResult fit_periodic_problem(const ScaledJointProblem& problem,const Vector& initial,
+        std::size_t training_budget,std::size_t holdout_budget,const TrustOptions& options={}){
+    validate_periodic_budget(problem,training_budget,holdout_budget,options);
+    const auto held=problem.unit_problem().holdout_count();
     auto fit=fit_scaled_joint(problem,initial,training_budget,options);
     // Explicit separate evaluation, including for nonstationary results.
     // No holdout enters the optimizer objective or derivative.
     auto holdout=problem.linearize_physical(fit.physical,ExperimentRole::holdout);
     return {std::move(fit),std::move(holdout),held};
+}
+inline PeriodicJointResult fit_periodic_models(ParameterSpace space,
+        std::vector<PeriodicExperiment> experiments,const Vector& initial,
+        std::size_t training_budget,std::size_t holdout_budget,const TrustOptions& options={}){
+    const auto problem=make_periodic_problem(std::move(space),std::move(experiments));
+    return fit_periodic_problem(problem,initial,training_budget,holdout_budget,options);
 }
 } // namespace eonopt::periodic_cardio
