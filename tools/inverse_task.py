@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import tempfile
 import os
@@ -115,9 +116,33 @@ def state(task, phase, attempt, **extra):
                      phase=phase, attempt=attempt, **extra), 'state_sha256')
 
 
-def prepare(problem, root):
+def bound_snapshot(problem, binding=None):
+    """Freeze one controller snapshot and optionally bind an approved GUI plan."""
+    task, parsed = snapshot(problem)
+    if binding is None:
+        return task, parsed
+    fields = {'schema', 'plan_sha256', 'contract_sha256', 'request_sha256',
+              'problem_sha256', 'specs', 'max_model_callbacks',
+              'max_declared_model_callbacks'}
+    require(isinstance(binding, dict) and set(binding) == fields and
+            binding['schema'] == 'eonopt.inverse-plan-binding.v1', 'invalid plan binding')
+    hashes = ('plan_sha256', 'contract_sha256', 'request_sha256', 'problem_sha256')
+    require(all(isinstance(binding[k], str) and re.fullmatch(r'[0-9a-f]{64}', binding[k])
+                for k in hashes), 'invalid plan binding digest')
+    require(binding['problem_sha256'] == task['identity']['problem_sha256'] and
+            binding['specs'] == task['identity']['specs'], 'approved plan problem/spec identity mismatch')
+    bound, cap = binding['max_declared_model_callbacks'], binding['max_model_callbacks']
+    require(type(bound) is int and type(cap) is int and
+            0 < bound == task['max_declared_model_callbacks'] <= cap,
+            'approved plan callback bound mismatch')
+    body = {k: v for k, v in task.items() if k != 'task_sha256'}
+    body['plan_binding'] = binding
+    return seal(body, 'task_sha256'), parsed
+
+
+def prepare(problem, root, *, plan_binding=None):
     root = Path(root).resolve()
-    task, _ = snapshot(problem)
+    task, _ = bound_snapshot(problem, plan_binding)
     root.mkdir(exist_ok=False)
     write(root / 'task.json', task)
     write(root / 'state.json', state(task, 'prepared', 0))
@@ -214,7 +239,7 @@ def run(root, retry=False):
             return old  # no solver dispatch after completed audit
         require(old['phase'] == 'prepared' or (retry and old['phase'] in
                 ('execution_failed', 'audit_failed', 'running')), 'explicit retry required')
-        fresh, problem = snapshot(task['problem_path'])
+        fresh, problem = bound_snapshot(task['problem_path'], task.get('plan_binding'))
         require(canonical(fresh) == canonical(task), 'task identity changed; prepare a new task')
         attempt = old['attempt'] + 1
         write(root / 'state.json', state(task, 'running', attempt))
@@ -223,7 +248,7 @@ def run(root, retry=False):
             report = execute(problem, root / 'run')
             phase = 'audit_failed'
             require(report['identity'] == task['identity'], 'execution identity mismatch')
-            after, _ = snapshot(task['problem_path'])
+            after, _ = bound_snapshot(task['problem_path'], task.get('plan_binding'))
             require(canonical(after) == canonical(task), 'task identity changed during execution')
             report_path = root / 'run/inverse_report.json'
             report_sha = sha(report_path)
@@ -247,7 +272,7 @@ def verify_task(root):
         task, old = load(root)
         require(old['phase'] == 'audited' and not (root / 'run/controller.lock').exists(),
                 'completed unlocked audit required')
-        fresh, _ = snapshot(task['problem_path'])
+        fresh, _ = bound_snapshot(task['problem_path'], task.get('plan_binding'))
         require(canonical(fresh) == canonical(task), 'task identity changed')
         report_path, audit_path = root / 'run/inverse_report.json', root / 'audit.json'
         require(sha(report_path) == old['report_sha256'] and

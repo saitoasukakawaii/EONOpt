@@ -21,7 +21,11 @@ class PlanIntegration(unittest.TestCase):
             gp.publish(problem,plan['problem'])
             planner.verify_problem(problem,plan)
             job = root/'job'
-            prepared = task.prepare(problem,job)
+            prepared = planner.prepare_bound(cfg, req, problem, job, plan['plan_sha256'])
+            self.assertEqual(prepared['plan_binding']['plan_sha256'], plan['plan_sha256'])
+            self.assertEqual(prepared['plan_binding']['contract_sha256'], plan['contract_sha256'])
+            self.assertEqual(prepared['plan_binding']['request_sha256'], plan['request_sha256'])
+            self.assertEqual(task.verify(prepared, 'task_sha256'), prepared)
             self.assertEqual(prepared['max_declared_model_callbacks'],plan['max_declared_model_callbacks'])
             self.assertEqual(prepared['identity']['problem_sha256'],plan['problem_sha256'])
             self.assertEqual(prepared['identity']['specs'],
@@ -47,9 +51,77 @@ class PlanIntegration(unittest.TestCase):
                 v = gui.build(view_request,view)
                 gui.publish(view,v)
                 self.assertEqual(gui.verify(view_request,view),v)
+                self.assertEqual(v['payload']['source']['plan_sha256'], plan['plan_sha256'])
                 self.assertAlmostEqual(v['payload']['experiments']['holdout'][0]['responses'][0]['final_prediction'],
                                        3000*expected,places=5)
                 self.assertEqual((job/'run/inverse_report.json').read_bytes(),raw)
+
+
+class BoundPrepare(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='eonopt bound prepare ')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        config, request, _ = fixture(self.root)
+        self.cfg, self.req, self.problem, self.job = [
+            self.root/x for x in ('config.json', 'request.json', 'problem.json', 'job')]
+        self.cfg.write_bytes(gp.canonical(config))
+        self.req.write_bytes(gp.canonical(request))
+        self.plan = planner.from_files(self.cfg, self.req)
+        gp.publish(self.problem, self.plan['problem'])
+
+    def prepare(self, approval=None):
+        return planner.prepare_bound(self.cfg, self.req, self.problem, self.job,
+                                     self.plan['plan_sha256'] if approval is None else approval)
+
+    def test_wrong_approval_and_problem_bytes(self):
+        with patch.object(task, 'execute', side_effect=AssertionError('dispatch')):
+            with self.assertRaisesRegex(ValueError, 'approved plan digest'):
+                self.prepare('0'*64)
+            self.assertFalse(self.job.exists())
+            self.problem.write_bytes(self.problem.read_bytes()+b'\n')
+            with self.assertRaisesRegex(ValueError, 'problem differs'):
+                self.prepare()
+            self.assertFalse(self.job.exists())
+
+    def test_spec_change_between_plan_and_snapshot(self):
+        spec = self.root/'train.json'
+        snapshot = task.snapshot
+        def changed(path):
+            spec.write_bytes(spec.read_bytes()+b'\n')
+            return snapshot(path)
+        with patch.object(task, 'snapshot', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'approved plan problem/spec identity'):
+                self.prepare()
+        self.assertFalse(self.job.exists())
+
+    def test_problem_change_between_plan_and_snapshot(self):
+        snapshot = task.snapshot
+        def changed(path):
+            self.problem.write_bytes(self.problem.read_bytes()+b'\n')
+            return snapshot(path)
+        with patch.object(task, 'snapshot', side_effect=changed):
+            with self.assertRaisesRegex(ValueError, 'approved plan problem/spec identity'):
+                self.prepare()
+        self.assertFalse(self.job.exists())
+
+    def test_persisted_binding_and_no_clobber(self):
+        with patch.object(task, 'execute', side_effect=AssertionError('dispatch')):
+            prepared = self.prepare()
+            self.assertEqual(prepared, task.read(self.job/'task.json'))
+            self.assertEqual(prepared, task.bound_snapshot(self.problem, prepared['plan_binding'])[0])
+            self.assertEqual(task.status(self.job)['status'], 'prepared')
+            self.assertFalse((self.job/'run').exists())
+            before = (self.job/'task.json').read_bytes()
+            with self.assertRaises(FileExistsError):
+                self.prepare()
+            self.assertEqual(before, (self.job/'task.json').read_bytes())
+            spec = self.root/'train.json'
+            spec.write_bytes(spec.read_bytes()+b'\n')
+            with self.assertRaisesRegex(ValueError, 'approved plan problem/spec identity'):
+                task.run(self.job)
+            self.assertEqual(task.status(self.job)['status'], 'prepared')
+            self.assertFalse((self.job/'run').exists())
 
 
 if __name__ == '__main__':

@@ -134,17 +134,42 @@ def verify_problem(path, plan):
     gp.require(bounded(path) == gp.canonical(plan['problem']) + b'\n', 'problem differs from recomputed plan')
 
 
+def prepare_bound(config, request, problem, root, expected_plan_sha256):
+    """Prepare only the exact approved plan; never dispatch a model."""
+    import inverse_task as task
+    plan = from_files(config, request)
+    gp.require(isinstance(expected_plan_sha256, str) and
+               expected_plan_sha256 == plan['plan_sha256'], 'approved plan digest mismatch')
+    check_destination(config, request, problem, plan)
+    verify_problem(problem, plan)
+    binding = {'schema': 'eonopt.inverse-plan-binding.v1',
+               **{k: plan[k] for k in ('plan_sha256', 'contract_sha256', 'request_sha256',
+                                       'problem_sha256', 'max_model_callbacks',
+                                       'max_declared_model_callbacks')},
+               'specs': {x['name']: x['spec_sha256'] for x in plan['bindings']}}
+    # The controller compares the binding against the very snapshot it
+    # persists, before creating a task directory; no second prepare call.
+    return task.prepare(problem, root, plan_binding=binding)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for command in ('preview', 'build', 'verify'):
+    for command in ('preview', 'build', 'verify', 'prepare'):
         p = sub.add_parser(command)
         p.add_argument('--config', type=Path, required=True)
         p.add_argument('--request', type=Path, required=True)
         if command != 'preview':
             p.add_argument('--problem', type=Path, required=True)
+        if command == 'prepare':
+            p.add_argument('--root', type=Path, required=True)
+            p.add_argument('--expected-plan-sha256', required=True)
     a = parser.parse_args()
     try:
+        if a.command == 'prepare':
+            task = prepare_bound(a.config, a.request, a.problem, a.root, a.expected_plan_sha256)
+            print(gp.canonical(task).decode('ascii'))
+            return
         plan = from_files(a.config, a.request)
         if a.command != 'preview':
             check_destination(a.config, a.request, a.problem, plan)
@@ -153,7 +178,7 @@ def main():
             else:
                 verify_problem(a.problem, plan)
         print(gp.canonical(plan).decode('ascii'))
-    except (ValueError, OSError, OverflowError, RecursionError) as exc:
+    except (ValueError, OSError, OverflowError, RecursionError, KeyError, TypeError, RuntimeError) as exc:
         parser.exit(1, f'error: {exc}\n')
 
 
