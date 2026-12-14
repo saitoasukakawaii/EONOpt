@@ -192,9 +192,9 @@ if(EONOPT_INSTALL_PYTHON_TOOLS)
     tools/interface_adjoint.py tools/replay_sensitivity.py tools/audit_inverse.py
     tools/slurm_campaign.py tools/slurm_allocation.py tools/slurm_rank_probe.py
     tools/solver_adapter.py tools/design_receipts.py tools/collect_design_responses.py
-    tools/sensitivity_batches.py tools/local_sensitivity.py tools/slurm_sensitivity.py tools/sensitivity_delivery.py
+    tools/sensitivity_batches.py tools/local_sensitivity.py tools/slurm_sensitivity.py tools/sensitivity_delivery.py tools/sensitivity_reference.py tools/sensitivity_audit.py
     DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
-  install(FILES docs/inverse_problem.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+  install(FILES docs/inverse_problem.md docs/design_receipts.md docs/response_collection.md docs/sensitivity_batches.md docs/local_sensitivity.md docs/slurm_sensitivity.md docs/sensitivity_delivery.md docs/sensitivity_audit.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
@@ -205,6 +205,7 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME local_sensitivity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_local_sensitivity.py)
   add_test(NAME slurm_sensitivity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_slurm_sensitivity.py)
   add_test(NAME sensitivity_delivery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sensitivity_delivery.py $<TARGET_FILE:eonopt_cli>)
+  add_test(NAME sensitivity_audit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sensitivity_audit.py $<TARGET_FILE:eonopt_cli>)
 endif()
 
 if(BUILD_TESTING)

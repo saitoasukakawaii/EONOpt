@@ -270,3 +270,8 @@ EOPT-01–55 baseline e6eca8b passed all 19 CI jobs (49113184109) and all 19 act
 - 133: bind complete native sensitivity replay to design, collection plan, evaluation digest and canonical response/result identity. No extra physical solve or scheduler call.
 - 134: regenerate and verify the complete delivery, including partition/retry invariance and fail-closed validation; register native analytic two-response regression.
 - 135: install the CLI and document the versioned delivery contract for downstream GUI consumption. Local checkout DNS unavailable; new tests are registered but not yet executed. Exact-head CI required. Worker authentication, independent numerical estimator, target-cluster qualification and clinical validity remain separate gates.
+
+## EOPT-136–138: independent statistical sensitivity audit
+- 136: independent physical-coordinate design geometry and normalized Morris lattice checks, including logarithmic parameter transforms and complete visitation.
+- 137: Decimal-based independent multi-output Jansen/Morris reductions, preserving finite-sample estimates and fixed variance/vector comparison tolerances. Rehashed wrong result and invalid geometry tests.
+- 138: offline atomic audit receipt bound to the trusted design, collection, evaluation, response and delivery digests; install, documentation and native analytic CTest regression. Local independent core analytic checks passed, exact source blob 3b558b538e7d4e6d92f193f803b5bbe55262aa0a. Integrated tests require exact-head CI; no additional physical solves, scheduler calls, RNG regeneration, worker authentication or clinical qualification.
