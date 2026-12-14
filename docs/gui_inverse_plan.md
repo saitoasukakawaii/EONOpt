@@ -7,7 +7,7 @@ It does not launch a model, submit a job or claim successful execution.
     python gui_inverse_plan.py preview --config config.json --request request.json
     python gui_inverse_plan.py build --config config.json --request request.json --problem problem.json
     python gui_inverse_plan.py verify --config config.json --request request.json --problem problem.json
-    python inverse_task.py prepare --problem problem.json --root job
+    python gui_inverse_plan.py prepare --config config.json --request request.json --problem problem.json --root job --expected-plan-sha256 APPROVED_SHA256
     python inverse_task.py run --root job
     python inverse_task.py verify --root job
 
@@ -60,14 +60,27 @@ from the original configuration, request and specs and compares the exact
 problem bytes. No output may alias any source file. No-clobber publication
 requires hard-link support. The compiler's 4 MiB JSON limits apply.
 
-Keep the trusted inputs immutable between verification and prepare;
-this is not an atomic lock spanning separate tools. The existing controller
-performs runtime preflight and freezes effective material and module
-identities at prepare, then rechecks them at execution. The planner does not
-validate executable presence, environment or all runtime inputs, nor bind
-the plan hash into the existing task schema. Compare the prepared task's
-problem/spec hashes and callback bound with the retained plan. Absolute
-spec paths mean the problem is not a portable bundle. Declared units,
+## EOPT-156C: approved plan binding
+
+Retain the plan_sha256 from the approved preview/build. The prepare
+command recomputes the plan, requires the supplied approval digest,
+verifies exact problem bytes and invokes the controller with the expected
+problem/spec hashes and callback bound. The controller checks those
+against the same parsed snapshot it persists, before creating the new
+task root. Its sealed task.json includes an optional plan_binding with
+the plan, contract and request digests, spec and problem digests and
+approved/declared callback limits. Legacy standalone prepare remains
+supported. Run and independent verify recheck the bound snapshot; no
+model is dispatched during prepare. The underlying problem loader hashes
+the exact bytes parsed for both problem and model specs.
+
+This is identity binding, not a multi-file transaction or protection
+against a hostile concurrent writer. Keep trusted inputs and runtime
+material immutable. The planner does not validate executable presence,
+environment or all runtime inputs; the controller does that at prepare
+and rechecks before execution. The binding retains provenance digests,
+not the full GUI configuration. Retain the approved plan externally.
+Absolute spec paths mean the problem is not a portable bundle. Declared units,
 distinct identity labels and unsigned hashes are not physical validation,
 proof of statistical independence or authentication. No actual GUI
 frontend or clinical use is claimed.

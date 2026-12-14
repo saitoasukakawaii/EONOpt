@@ -30,7 +30,9 @@ def positive(x):
 
 def load_problem(path):
     path = Path(path).resolve(strict=True)
-    p = read_json(path)
+    # Hash precisely the same bytes that are parsed, not a second read.
+    raw = path.read_bytes()
+    p = json.loads(raw.decode('utf-8'))
     check(isinstance(p, dict) and set(p) == {"schema", "parameters", "experiments", "options"}
           and p["schema"] == 1, "unsupported inverse schema")
     parameters = p["parameters"]
@@ -63,7 +65,8 @@ def load_problem(path):
         spec_path = (path.parent / e["spec"]).resolve(strict=True)
         check(spec_path not in ids, "same model spec reused across train/holdout")
         ids.add(spec_path)
-        spec = read_json(spec_path)
+        spec_raw = spec_path.read_bytes()
+        spec = json.loads(spec_raw.decode('utf-8'))
         check(spec["parameters"] == names and spec.get("deterministic") is True, "parameter order or deterministic contract mismatch")
         check(isinstance(spec["responses"], list) and len(spec["responses"]) > 0, "empty response layout")
         observed = numeric(e["observed"], len(spec["responses"]))
@@ -73,9 +76,9 @@ def load_problem(path):
         identity = spec["identity"]["configuration_id"], spec["identity"]["data_id"]
         check(all(z["identity"] != identity for z in loaded), "duplicate experiment identity")
         loaded.append({"name": name, "role": e["role"], "spec": spec, "spec_path": str(spec_path),
-                       "spec_sha256": file_digest(spec_path), "identity": identity, "observed": observed, "sigma": sigma})
+                       "spec_sha256": digest(spec_raw), "identity": identity, "observed": observed, "sigma": sigma})
     check({e["role"] for e in loaded} == {"train", "holdout"}, "training and held-out experiments required")
-    return {"path": str(path), "sha256": file_digest(path), "names": names, "lower": lower, "upper": upper,
+    return {"path": str(path), "sha256": digest(raw), "names": names, "lower": lower, "upper": upper,
             "initial": initial, "mean": mean, "sd": sd, "options": opts, "experiments": loaded}
 
 
