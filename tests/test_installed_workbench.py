@@ -63,6 +63,14 @@ def main():
         invoke("slurm_rank_probe.py","--help")
         invoke("joint_periodic_view.py","--help")
         invoke("audit_joint_periodic.py","--help")
+        invoke("inverse_task.py","--help")
+        invoke("sensitivity_view.py","--help")
+        invoke("inverse_task_view.py","--help")
+        invoke("gui_view.py","--help")
+        invoke("gui_view.py","capabilities")
+        invoke("gui_parameters.py","--help")
+        invoke("gui_parameters.py","units")
+        invoke("gui_parameter_editor.py","--help")
         print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
 
 

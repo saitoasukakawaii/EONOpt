@@ -1,0 +1,69 @@
+# EOPT-155E — common audited GUI view envelope
+
+This standard-library facade exposes a single versioned read-only request and
+response protocol for the independently audited inverse-task, sensitivity
+and (when available) joint-periodic fixture providers. Each provider retains
+its own data contract, units, qualification, scope and numerical limitations.
+The envelope does not reinterpret covariance, sampling intervals, residuals
+or prospective experiment design as equivalent quantities.
+
+    python gui_view.py capabilities
+    python gui_view.py build --request request.json --view view.json
+    python gui_view.py verify --request request.json --view view.json
+
+Example request:
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"inverse-task","evidence":{"root":"job"}}
+
+Kinds and exact evidence members:
+
+- inverse-task: root, the completed external inverse task directory.
+- sensitivity: space, manifest, plan, receipt; at least one of shards
+  (a list of paths) or shards_dir; optional sampling report path.
+- joint-periodic: summary and rows, the original fixture CSV evidence.
+
+Use paths relative to the request file or absolute paths. The joint provider
+is intentionally optional: its separate PR must be integrated and installed
+alongside the facade (or exposed via the trusted Python module search path).
+Capabilities reports module discoverability, not dependency completeness,
+numerical validation or production readiness. Unknown kinds, missing modules,
+unexpected fields, malformed requests and invalid evidence fail closed.
+
+Every build and verify invokes the fixed provider's actual evidence audit;
+there is no arbitrary module, command or model dispatch in the request
+protocol. Native/model execution, scheduler submissions and existing
+artifact mutation are not part of this interface. Requests and executable
+specifications are trusted local inputs, not a filesystem sandbox or an
+untrusted network API. Preserve original frozen runtime inputs where the
+inverse-task provider requires them; relative request paths alone do not
+make an existing inverse task portable.
+
+The response schema eonopt.gui-view.v1 contains kind, payload_schema,
+qualification, the entire original provider payload (including its scope,
+source digests and view_sha256), and an envelope_sha256 over all other fields.
+No values are clipped, converted, flattened or silently filled. The facade
+checks the provider schema and digest and preserves its result exactly.
+The envelope does not include absolute request paths or an input pathname
+hash. Equal audited payloads produce equal envelopes. Verification requires
+the trusted original evidence and exact recomputation of the complete
+canonical envelope, not simply two self-consistent hashes. Hashes are not
+signatures or authentication.
+
+Request JSON is bounded to 1 MiB and the canonical published envelope to
+64 MiB, including newline; all upstream evidence/work limits also apply.
+Output must be a new file outside the task or shard directories and must
+not alias the request or explicit input files. Atomic no-clobber publication
+requires a filesystem supporting hard links; build never replaces an old
+view. Verify does not publish a new result. Trusted evidence should be
+immutable during auditing, with cooperating controllers.
+
+Six standalone Python contract tests passed locally with injected provider
+responses, covering strict field validation, both digests, forged envelope
+rejection, absent providers, relocation and no-clobber publication. Exact
+tested source/test blobs: 3ce2d371de16dccca07d17515951148bff564857 /
+d8dae9de4b034190ef61cf7d998d24a898b4090f. Root CTest also registers real
+external inverse and sensitivity provider integration, plus a conditional
+joint fixture test once that source is present. These integration tests
+and relocated install smoke are pending full CI: local GitHub clone was
+blocked by DNS. No historical physical simulations were rerun. No actual
+graphical frontend or clinical qualification is claimed.
