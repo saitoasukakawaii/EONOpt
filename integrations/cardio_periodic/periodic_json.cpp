@@ -1,4 +1,5 @@
 #include "joint_periodic_inverse.hpp"
+#include <eonopt/physical_prior_joint.hpp>
 #include <json/json.h>
 #include <fstream>
 #include <iostream>
@@ -195,6 +196,29 @@ const char* stop_name(opt::TrustStop stop){
     }
     throw std::logic_error("Unknown trust stop");
 }
+Value vector_json(const Vector& x){
+    Value out(Json::arrayValue);for(double a:x)out.append(a);return out;
+}
+Value matrix_json(const Matrix& m){
+    Value out(Json::arrayValue);for(const auto& row:m)out.append(vector_json(row));return out;
+}
+Value jacobian_json(const opt::JointLinearization& lin){
+    Matrix rows(lin.rows(),Vector(lin.dimension()));
+    for(std::size_t j=0;j<lin.dimension();++j){
+        Vector v(lin.dimension());v[j]=1.;const auto col=lin.apply(v);
+        for(std::size_t i=0;i<lin.rows();++i)rows[i][j]=col[i];
+    }
+    return matrix_json(rows);
+}
+const char* covariance_name(opt::CovarianceStatus status){
+    switch(status){
+    case opt::CovarianceStatus::available:return "available";
+    case opt::CovarianceStatus::rank_deficient:return "rank_deficient";
+    case opt::CovarianceStatus::active_bound:return "active_bound";
+    case opt::CovarianceStatus::numerical_failure:return "numerical_failure";
+    }
+    throw std::logic_error("Unknown covariance status");
+}
 Value costs(const opt::JointLinearization& lin){
     Value out(Json::arrayValue);
     for(const auto& c:lin.costs()){
@@ -205,16 +229,23 @@ Value costs(const opt::JointLinearization& lin){
 }
 }
 int main(int argc,char** argv)try{
-    require(argc==3,"usage: eonopt-periodic-json validate|fit request.json");
-    const std::string command=argv[1];require(command=="validate"||command=="fit","Unknown command");
+    require(argc==3,"usage: eonopt-periodic-json validate|fit|sample-training request.json");
+    const std::string command=argv[1];require(command=="validate"||command=="fit"||command=="sample-training","Unknown command");
     const auto v=load(argv[2]);
     fields(v,{"schema","parameters","experiments","options","training_budget","holdout_budget"});
     require(label(v["schema"])=="eonopt.native-periodic-request.v1","Unsupported request schema");
     array(v["parameters"],1,32);array(v["experiments"],2,16);
     std::vector<Global> globals;std::vector<opt::Parameter> parameters;Vector initial;
+    opt::PhysicalPriors priors;
     std::set<std::string> names;
     for(const auto& p:v["parameters"]){
-        fields(p,{"name","unit","lower","upper","initial","scale"});
+        if(p.isMember("prior_mean")||p.isMember("prior_sd")){
+            fields(p,{"name","unit","lower","upper","initial","scale","prior_mean","prior_sd"});
+            priors.push_back(opt::PhysicalGaussianPrior{number(p["prior_mean"]),number(p["prior_sd"])});
+        }else{
+            fields(p,{"name","unit","lower","upper","initial","scale"});
+            priors.push_back(std::nullopt);
+        }
         const auto name=label(p["name"]),scale=label(p["scale"]);
         require(names.insert(name).second&&(scale=="linear"||scale=="log"),"Invalid global name or scale");
         opt::Parameter spec{name,number(p["lower"]),number(p["upper"]),
@@ -223,7 +254,7 @@ int main(int argc,char** argv)try{
         globals.push_back({spec,label(p["unit"]),x});parameters.push_back(spec);initial.push_back(x);
     }
     opt::ParameterSpace space(std::move(parameters));
-    (void)space.normalize(initial);
+    (void)opt::physical_prior_rows(space,priors,space.normalize(initial));
     const auto& opts=v["options"];
     fields(opts,{"max_iterations","max_evaluations","gradient_tolerance"});
     opt::TrustOptions options;
@@ -245,15 +276,39 @@ int main(int argc,char** argv)try{
     out["holdout_experiments"]=static_cast<Json::UInt>(problem.unit_problem().holdout_count());
     if(command=="validate"){
         out["status"]="validated_configuration";out["periodic_model_callbacks"]=0;
+    }else if(command=="sample-training"){
+        const auto data=problem.linearize_physical(initial,opt::ExperimentRole::training);
+        out["status"]="sampled_training";
+        out["training_objective"]=data.value();
+        out["training_costs"]=costs(data);
+        out["training_model_callbacks"]=out["training_experiments"];
+        out["holdout_model_callbacks"]=0;
     }else{
-        const auto result=pc::fit_periodic_problem(problem,initial,training,holdout,options);
+        const auto result=opt::fit_physical_map(problem,initial,priors,training,options);
         const auto& fit=result.training;const auto& optimizer=fit.fit.optimizer;
+        const auto held=problem.linearize_physical(fit.physical,opt::ExperimentRole::holdout);
         out["status"]=stop_name(optimizer.stop);
-        out["training_objective"]=optimizer.value;out["holdout_objective"]=result.holdout.value();
+        out["training_objective"]=result.data.value();out["holdout_objective"]=held.value();
+        out["prior_objective"]=.5*opt::trust_detail::dot(result.prior.residual,result.prior.residual);
+        out["map_objective"]=optimizer.value;
         out["projected_gradient"]=optimizer.projected_gradient;
         out["training_model_callbacks"]=static_cast<Json::UInt>(fit.fit.model_evaluations);
-        out["holdout_model_callbacks"]=static_cast<Json::UInt>(result.holdout_model_evaluations);
-        out["holdout_costs"]=costs(result.holdout);
+        out["holdout_model_callbacks"]=out["holdout_experiments"];
+        out["training_costs"]=costs(result.data);out["holdout_costs"]=costs(held);
+        out["unit_coordinates"]=vector_json(optimizer.x);
+        out["unit_gradient"]=vector_json(optimizer.gradient);
+        out["training_residual"]=vector_json(result.data.residual());
+        out["training_jacobian_unit"]=jacobian_json(result.data);
+        out["holdout_residual"]=vector_json(held.residual());
+        out["prior_residual"]=vector_json(result.prior.residual);
+        out["prior_jacobian_diagonal"]=vector_json(result.prior.diagonal);
+        const auto& info=result.information;
+        out["data_rank"]=static_cast<Json::UInt>(info.data_rank.rank);
+        out["augmented_rank"]=static_cast<Json::UInt>(info.augmented_rank.rank);
+        out["covariance_status"]=optimizer.stop==opt::TrustStop::stationary?covariance_name(info.status):"nonstationary";
+        out["unit_covariance"]=matrix_json(info.covariance);
+        out["physical_covariance"]=matrix_json(info.physical_covariance);
+        out["covariance_inverse_error"]=info.inverse_error;
         out["parameters"]=Value(Json::arrayValue);
         for(std::size_t j=0;j<globals.size();++j){
             Value p;p["name"]=globals[j].parameter.name;p["unit"]=globals[j].unit;p["value"]=fit.physical[j];

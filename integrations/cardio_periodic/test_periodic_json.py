@@ -83,6 +83,28 @@ class JsonDriver(unittest.TestCase):
         self.assertLessEqual(v['training_model_callbacks'],60)
         self.assertEqual(v['holdout_model_callbacks'],1)
 
+    def test_physical_prior_and_sample(self):
+        request=fixture()
+        request['parameters'][0].update(prior_mean=1.8*UNIT,prior_sd=.2*UNIT)
+        result=self.invoke('fit',request)
+        self.assertEqual(result.returncode,0,result.stderr)
+        v=json.loads(result.stdout)
+        self.assertEqual(v['status'],'stationary')
+        self.assertEqual(v['data_rank'],1)
+        self.assertEqual(v['augmented_rank'],1)
+        self.assertEqual(v['covariance_status'],'available')
+        self.assertGreater(v['physical_covariance'][0][0],0.)
+        self.assertAlmostEqual(v['map_objective'],v['training_objective']+v['prior_objective'],places=10)
+        x=v['parameters'][0]['value']
+        self.assertAlmostEqual(v['prior_residual'][0],(x-1.8*UNIT)/(.2*UNIT),places=10)
+        sampled=self.invoke('sample-training',request)
+        self.assertEqual(sampled.returncode,0,sampled.stderr)
+        s=json.loads(sampled.stdout)
+        self.assertEqual(s['training_model_callbacks'],1)
+        self.assertEqual(s['holdout_model_callbacks'],0)
+        request['parameters'][0]['prior_sd']=0.
+        self.assertNotEqual(self.invoke('validate',request).returncode,0)
+
     def test_reject_before_fit(self):
         for mutate in (
             lambda r:r.update(holdout_budget=0),

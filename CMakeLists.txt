@@ -522,3 +522,10 @@ if(BUILD_TESTING)
   target_link_libraries(eonopt_physical_unit_map_tests PRIVATE EONOpt::core)
   add_test(NAME physical_unit_map COMMAND eonopt_physical_unit_map_tests)
 endif()
+
+# EOPT-158C: physical MAP and data-only information from accepted snapshots.
+if(BUILD_TESTING)
+  add_executable(eonopt_physical_prior_tests tests/test_physical_prior_joint.cpp)
+  target_link_libraries(eonopt_physical_prior_tests PRIVATE EONOpt::core)
+  add_test(NAME physical_prior_joint COMMAND eonopt_physical_prior_tests)
+endif()
