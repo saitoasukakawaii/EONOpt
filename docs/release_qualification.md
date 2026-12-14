@@ -53,6 +53,36 @@ receipt at docs/evidence/eopt-160a-single-resistance-reaudit.json. This does not
 complete same-source release gate; both still require their own CI.
 No historical physical simulation rerun.
 
+## EOPT-160C: full-checkout archived replay
+
+The EOPT-160A/B function-excerpt limitation above was closed by a separate
+offline review using the complete repository checkout at
+`e83db43b3434aa65575410c15d4b84e2339a3ec9`. Its tree is identical to merged
+main `f1cdee7fe08b22b3d1e0f81fc981b5c95ca41a26`. The actual `gui_view`
+facade built and verified both original single- and two-resistance
+archives; the independent receipt auditor verified 18 and 54 receipts,
+respectively. All 18 and 47 archived native cases passed reconstructed
+conservation checks with their original configured time horizons. The
+two-parameter `multi_gate` passed as well. This review used full Python
+modules, without copied function excerpts or replacement providers.
+
+The complete `qualify` path also passed using successful core run
+49284876328 and multi-parameter run 49284876346. Their core, native
+periodic and multi-parameter artifacts all retain original checkout
+`0c692ab0707213d44be3d251f8e28d27a9ae5877`; the newer validator revision
+is recorded separately. This does not relabel the old numerical runs
+as execution of a new checkout. The resulting qualification digest is
+`24416c78bb5f3be460f0dfff3da02f250aebfaa71fd9adddb6124fafdcf256e5`.
+
+All five downloaded ZIP hashes matched GitHub artifact metadata, and
+all 2,328 extracted original file hashes still matched the archive after
+review. `subprocess.Popen` was patched to raise during every replay,
+so no native program could be dispatched. The exact inputs, full-checkout
+results, validator file hashes and qualification receipt are recorded in
+`docs/evidence/eopt-160c-full-checkout-replay.json`. This closes the local
+full-checkout replay gap; it is not a local installed-package, actual
+graphical frontend, clinical or general production acceptance test.
+
 An emitted qualification receipt marks only the declared synthetic scope.
 production_release_approved is deliberately false. Actual GUI frontend
 acceptance, independent measured/literature validation, arbitrary hybrid
@@ -81,3 +111,15 @@ previously validated #34 artifacts (49284876328 / 49284876346); expired
 or missing artifacts fail closed, and this trigger is not part of
 ordinary PR CI. The original exact-source qualification workflow is
 unchanged. A replay receipt is not a production release.
+
+The corrected automated workflow completed successfully in run 49310004188
+at auditor commit `37da3ee3beb0c0a114fe3ef75c6a6358c08aaf40`. The downloaded
+artifact 16761324742 contains both actual qualification receipts and the
+dual-source replay receipt. The receipts are byte-identical, the SHA-256
+seals recompute, and the three input ZIP SHA-256 values match the manifest
+and the locally downloaded original artifacts. The original tested
+checkout remains `0c692ab0707213d44be3d251f8e28d27a9ae5877`. See
+`docs/evidence/eopt-160c-dual-source-replay.json` for the preserved
+automated replay identity. These are archived results, not a numerical
+test of the later integration checkout. No model execution was necessary
+for the local receipt check.

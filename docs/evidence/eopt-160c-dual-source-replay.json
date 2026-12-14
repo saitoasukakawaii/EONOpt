@@ -1,0 +1,49 @@
+{
+  "schema": "eonopt.dual-source-replay-evidence.v1",
+  "workflow_run": 49310004188,
+  "artifact_id": 16761324742,
+  "artifact_size_bytes": 3274,
+  "artifact_sha256": "2442608e066c52cb43aa65cbe540958ccdaa08b66ff99ef2e18824bc2b784bc4",
+  "tested_source_sha": "0c692ab0707213d44be3d251f8e28d27a9ae5877",
+  "auditor_source_sha": "37da3ee3beb0c0a114fe3ef75c6a6358c08aaf40",
+  "core_run_id": 49284876328,
+  "multi_run_id": 49284876346,
+  "inputs": [
+    {
+      "artifact_id": 16754119261,
+      "name": "cross-repository-acceptance",
+      "size_bytes": 568,
+      "sha256": "c301d119c34b8e0a4663b468fec5bbce35a112b412b00babcf281d9cb022aed3"
+    },
+    {
+      "artifact_id": 16753837681,
+      "name": "native-cardio-periodic-inverse-evidence",
+      "size_bytes": 25115,
+      "sha256": "b3bf44d0f1e3b9b6946e6c0fa0a04186bf4e7dba4b6ddc95a5dd7a8ef9ea7890"
+    },
+    {
+      "artifact_id": 16752607815,
+      "name": "native-coupled-multi-inverse-evidence",
+      "size_bytes": 3043952,
+      "sha256": "5c4e6a18b04dfe544a9d353b74aa02d0e32f3454dcef11e3c8e60db76a40daae"
+    }
+  ],
+  "original_qualification_sha256": "24416c78bb5f3be460f0dfff3da02f250aebfaa71fd9adddb6124fafdcf256e5",
+  "reviewed_qualification_sha256": "24416c78bb5f3be460f0dfff3da02f250aebfaa71fd9adddb6124fafdcf256e5",
+  "original_file_sha256": "b66cf8f866716881ff932c3dc9827bcbabd421a81bbcfeb76390af428a6b0040",
+  "reviewed_file_sha256": "b66cf8f866716881ff932c3dc9827bcbabd421a81bbcfeb76390af428a6b0040",
+  "replay_sha256": "7583cce8707930fb2d6013c7119c0b2e0eed4ee606c25bebfd80e4261add880a",
+  "verification": {
+    "artifact_zip_crc_pass": true,
+    "artifact_zip_digest_matches_github": true,
+    "qualification_files_byte_identical": true,
+    "qualification_seal_recomputed": true,
+    "replay_seal_recomputed": true,
+    "all_three_input_zip_hashes_and_sizes_match": true,
+    "run_manifest_identity_matches": true,
+    "new_local_native_solver_calls": 0
+  },
+  "qualified_for_declared_synthetic_scope": true,
+  "production_release_approved": false,
+  "scope": "Automated original/current auditor replay and independent local receipt/hash verification, not physical execution at later source or production approval"
+}
