@@ -1,0 +1,134 @@
+name: EONOpt dual-source archive replay
+on:
+  # One isolated qualification branch, not a trigger for ordinary PRs.
+  # The reference artifacts may expire; never substitute different runs.
+  push:
+    branches: [eopt-160c-qualification-replay]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact tested checkout SHA in both numerical CI artifacts
+        required: true
+        type: string
+      core_run_id:
+        description: Successful EONOpt verification run
+        required: true
+        type: string
+      multi_run_id:
+        description: Successful coupled multi-parameter inverse run
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: ${{ github.event_name == 'push' && '0c692ab0707213d44be3d251f8e28d27a9ae5877' || inputs.source_sha }}
+      CORE_RUN: ${{ github.event_name == 'push' && '49284876328' || inputs.core_run_id }}
+      MULTI_RUN: ${{ github.event_name == 'push' && '49284876346' || inputs.multi_run_id }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Validate run and artifact provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json,os,re,subprocess
+          from pathlib import Path
+          def require(ok,msg):
+              if not ok: raise ValueError(msg)
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',path]))
+          source=os.environ['SOURCE_SHA']
+          require(re.fullmatch('[0-9a-f]{40}',source),'invalid source SHA')
+          ids=[os.environ['CORE_RUN'],os.environ['MULTI_RUN']]
+          require(all(re.fullmatch('[1-9][0-9]{0,19}',v) for v in ids) and ids[0]!=ids[1],'invalid run IDs')
+          prefix='repos/'+os.environ['REPO']+'/actions/runs/'
+          specs=[('ci.yml','EONOpt verification',('cross-repository-acceptance','native-cardio-periodic-inverse-evidence')),
+                 ('coupled-multi-inverse.yml','EONOpt native coupled multi-parameter inverse',('native-coupled-multi-inverse-evidence',))]
+          evidence=[]
+          for ident,(workflow,name,required) in zip(ids,specs):
+              run=api(prefix+ident)
+              require(str(run['id'])==ident and run['name']==name and run['path'].split('@',1)[0]=='.github/workflows/'+workflow and
+                      run['status']=='completed' and run['conclusion']=='success','wrong or unsuccessful workflow')
+              require(re.fullmatch('[0-9a-f]{40}',run['head_sha']),'invalid run head')
+              artifacts=api(prefix+ident+'/artifacts?per_page=100')['artifacts']
+              selected=[]
+              for name in required:
+                  found=[x for x in artifacts if x['name']==name and not x['expired']]
+                  require(len(found)==1,'missing, expired or ambiguous artifact '+name)
+                  a=found[0]
+                  selected.append({k:a.get(k) for k in ('id','name','size_in_bytes','digest')})
+              evidence.append({'id':ident,'event':run['event'],'head_sha':run['head_sha'],
+                               'workflow':workflow,'artifacts':selected})
+          Path('run-evidence.json').write_text(json.dumps({'tested_source_sha':source,'runs':evidence},indent=2)+'\n')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: tested-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: auditor-source
+          persist-credentials: false
+      - name: Check tested checkout and run head relationship
+        run: |
+          python3 - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          def git(*args):
+              return subprocess.check_output(['git','-C','tested-source',*args],text=True).strip()
+          manifest=json.loads(Path('run-evidence.json').read_text())
+          source=os.environ['SOURCE_SHA']
+          if git('rev-parse','HEAD')!=source:
+              raise ValueError('tested checkout mismatch')
+          parents=git('show','-s','--format=%P','HEAD').split()
+          for run in manifest['runs']:
+              if run['head_sha']==source:
+                  continue
+              if run['event']!='pull_request' or len(parents)!=2 or parents[1]!=run['head_sha']:
+                  raise ValueError('tested checkout unrelated to CI head')
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CORE_RUN }}
+          name: cross-repository-acceptance
+          path: evidence/core
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CORE_RUN }}
+          name: native-cardio-periodic-inverse-evidence
+          path: evidence/periodic
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.MULTI_RUN }}
+          name: native-coupled-multi-inverse-evidence
+          path: evidence/multi
+      - name: Original qualification and current auditor replay (zero native solves)
+        run: |
+          set -euo pipefail
+          test "$(git -C auditor-source rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 auditor-source/tests/test_qualification_replay.py
+          python3 tested-source/tools/release_qualification.py --source-sha "$SOURCE_SHA" --core-report evidence/core/cross-repository-acceptance.json --periodic-root evidence/periodic/native-json-evidence --multi-root evidence/multi --output exact-qualification.json
+          python3 auditor-source/tools/release_qualification.py --source-sha "$SOURCE_SHA" --core-report evidence/core/cross-repository-acceptance.json --periodic-root evidence/periodic/native-json-evidence --multi-root evidence/multi --output reviewed-qualification.json
+          python3 auditor-source/tools/qualification_replay.py --source-sha "$SOURCE_SHA" --auditor-sha "$GITHUB_SHA" --core-run-id "$CORE_RUN" --multi-run-id "$MULTI_RUN" --exact exact-qualification.json --reviewed reviewed-qualification.json --output qualification-replay.json
+          cat qualification-replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dual-source-qualification-evidence
+          path: |
+            run-evidence.json
+            exact-qualification.json
+            reviewed-qualification.json
+            qualification-replay.json
+          if-no-files-found: warn
