@@ -110,6 +110,8 @@ def assemble(plan, state, report, audit, config, read_responses):
                                   'inverse_error': audit['posterior_inverse_error'],
                                   'scope': 'local unconstrained Gaussian approximation; not a bounded or nonlinear posterior'},
             'scope': 'trusted local supplied receipts only; units not declared by schema-1; not an authenticated execution, global identifiability or clinical certificate'}
+    if 'plan_binding' in plan:
+        body['source']['plan_sha256'] = plan['plan_binding']['plan_sha256']
     return dict(body, view_sha256=digest(body))
 
 
@@ -121,7 +123,7 @@ def build(root):
         plan, state = task.load(root)
         require(state['phase'] == 'audited' and not (root/'run/controller.lock').exists(),
                 'completed unlocked audit required')
-        fresh, _ = task.snapshot(plan['problem_path'])
+        fresh, _ = task.bound_snapshot(plan['problem_path'], plan.get('plan_binding'))
         require(canonical(fresh) == canonical(plan), 'task identity changed')
         def bound(path, sha256):
             require(task.sha(path) == sha256, 'evidence changed after audit')

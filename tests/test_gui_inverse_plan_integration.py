@@ -51,6 +51,7 @@ class PlanIntegration(unittest.TestCase):
                 v = gui.build(view_request,view)
                 gui.publish(view,v)
                 self.assertEqual(gui.verify(view_request,view),v)
+                self.assertEqual(v['payload']['source']['plan_sha256'], plan['plan_sha256'])
                 self.assertAlmostEqual(v['payload']['experiments']['holdout'][0]['responses'][0]['final_prediction'],
                                        3000*expected,places=5)
                 self.assertEqual((job/'run/inverse_report.json').read_bytes(),raw)

@@ -70,7 +70,8 @@ against the same parsed snapshot it persists, before creating the new
 task root. Its sealed task.json includes an optional plan_binding with
 the plan, contract and request digests, spec and problem digests and
 approved/declared callback limits. Legacy standalone prepare remains
-supported. Run and independent verify recheck the bound snapshot; no
+supported. Run, independent verify and the audited GUI view recheck the bound snapshot;
+the view carries the approved plan digest in its source metadata. No
 model is dispatched during prepare. The underlying problem loader hashes
 the exact bytes parsed for both problem and model specs.
 
