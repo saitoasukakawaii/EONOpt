@@ -33,4 +33,35 @@ with tempfile.TemporaryDirectory() as d:
     assert abs(m["mean_absolute"][1]-2)<1e-12 and max(m["standard_deviation"])<1e-12,m
     values.write_text("1\n2\n")
     assert subprocess.run([sys.argv[1],"morris-index",str(space),"5","42","4",str(values)],capture_output=True).returncode!=0
-    print("CLI design and independent response exchange PASS")
+    # A single ordered native design is reused for two distinct outputs.
+    table = p / "responses.txt"
+    table.write_text("\n".join(f"{x+2*y} {3*x-y}" for x,y in design))
+    multi = cli("sobol-index-multi", space, 12000, 72, table)
+    assert multi["row_count"] == len(design) and multi["response_count"] == 2
+    assert multi["results"][0] == r
+    values.write_text("\n".join(str(3*x-y) for x,y in design))
+    assert multi["results"][1] == cli("sobol-index",space,12000,72,values)
+    assert abs(multi["results"][1]["total"][0]-.9)<.04
+    table.write_text("\n".join(f"{x-2*y} {-3*x+4*y}" for x,y in morris))
+    multi = cli("morris-index-multi",space,5,42,4,table)
+    assert multi["row_count"] == 15 and multi["response_count"] == 2
+    assert multi["results"][0] == m
+    assert abs(multi["results"][1]["mean"][0]+3)<1e-12
+    assert abs(multi["results"][1]["mean"][1]-4)<1e-12
+    assert max(multi["results"][1]["standard_deviation"])<1e-12
+    def rejects(mode, n, seed, path, *extra):
+        proc = subprocess.run([sys.argv[1],mode,str(space),str(n),str(seed),
+                               *map(str,extra),str(path)],capture_output=True,text=True)
+        assert proc.returncode != 0 and not proc.stdout, proc
+    rows = ["1 2"]*15
+    for malformed in [rows[:-1], rows+["1 2"], ["1"]+rows[1:],
+                      ["nan 2"]+rows[1:], ["1 2junk"]+rows[1:],
+                      ["1 1e999"]+rows[1:], [""]+rows[1:],
+                      [" ".join(["1"]*257)]*15]:
+        table.write_text("\n".join(malformed))
+        rejects("morris-index-multi",5,42,table,4)
+    # Constant outputs cannot produce a Sobol estimate; fail before any JSON.
+    table.write_text("\n".join(f"{x+2*y} 1" for x,y in design))
+    rejects("sobol-index-multi",12000,72,table)
+    rejects("sobol-index-multi",1000001,72,table)
+    print("CLI design and independent multi-response exchange PASS")
