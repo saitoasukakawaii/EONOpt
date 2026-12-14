@@ -92,21 +92,41 @@ class JsonDriver(unittest.TestCase):
         # no second fit for audit or GUI delivery.
         sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
         import native_periodic_task as task
+        import gui_task as facade
         import gui_view as gui
         archive=Path(os.environ['EONOPT_NATIVE_PERIODIC_EVIDENCE']).resolve() if 'EONOPT_NATIVE_PERIODIC_EVIDENCE' in os.environ else None
         with tempfile.TemporaryDirectory(prefix='native periodic task ') as d:
-            root=Path(d);path=root/'request.json';path.write_text(json.dumps(request))
+            root=Path(d).resolve();path=root/'request.json';path.write_text(json.dumps(request))
             plan=task.preview(path,EXE)
-            job=root/'job';task.prepare(path,EXE,job,plan['task_sha256'])
-            state=task.run(job);self.assertEqual(task.verify(job),state)
-            self.assertEqual(task.run(job),state)
+            job=root/'job'
+            descriptor=root/'task-descriptor.json'
+            descriptor.write_bytes(gui.canonical({'schema':facade.DESCRIPTOR,'kind':'native-periodic',
+                'task_id':'native-rc-map','root':str(job),'approval_sha256':plan['task_sha256'],
+                'max_total_model_callbacks':request['training_budget']+request['holdout_budget'],
+                'request':str(path),'runner':str(EXE),'timeout_seconds':300}))
+            before=facade.status(descriptor)
+            prepared=facade.operate(descriptor,'prepare',before['status_sha256'])['status']
+            self.assertEqual(prepared['allowed_actions'],['run'])
+            completed=facade.operate(descriptor,'run',prepared['status_sha256'])['status']
+            self.assertTrue(completed['stationary'])
+            self.assertEqual(completed['budget']['reserved'],61)
+            self.assertEqual(completed['allowed_actions'],['verify','view'])
+            self.assertEqual(facade.operate(descriptor,'verify',completed['status_sha256'])['status'],completed)
+            delivered=facade.operate(descriptor,'view',completed['status_sha256'])['view']
+            state=task.verify(job);self.assertEqual(task.run(job),state)
             v=json.loads((job/'result.json').read_text())
+            self.assertEqual(delivered['payload']['result'],v)
+            self.assertEqual(delivered['payload']['source']['task_sha256'],plan['task_sha256'])
+            # Descriptor contains original trusted local paths, not a portable
+            # replay request. Keep it out of the archived numerical evidence.
+            descriptor.unlink()
             view_request=root/'view-request.json';view_request.write_bytes(gui.canonical({
                 'schema':gui.REQUEST,'kind':'native-periodic','evidence':{'root':'job'}}))
             view=gui.build(view_request,root/'view.json')
             gui.publish(root/'view.json',view)
             self.assertEqual(gui.verify(view_request,root/'view.json'),view)
             self.assertEqual(view['payload']['result'],v)
+            self.assertEqual(view,delivered)
             if archive is not None:
                 archive.mkdir(exist_ok=False)
                 shutil.copytree(root,archive/'fit')

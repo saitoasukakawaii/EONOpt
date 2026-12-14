@@ -51,3 +51,9 @@ explicit retry), injected native execution with real algebraic auditing,
 stale approvals, locks, single-attempt budgets, audit-only recovery and
 tamper detection. Registered CTest and installed tool smoke require
 current-head CI. No new historical physical calculation is required.
+
+The existing native periodic MAP integration is also routed through
+prepare/run/verify/view of the adapter, with parity against the ordinary
+GUI envelope and the unchanged numerical KKT/physical oracle gates. The
+original archived evidence layout is preserved; the operator descriptor
+is not part of portable archives. No extra fit is added by this test.
