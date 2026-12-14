@@ -16,7 +16,8 @@ int main(){
     });
     PhysicalPriors prior{PhysicalGaussianPrior{2.,1.},PhysicalGaussianPrior{-1.,2.}};
     const Vector initial{1.,0.};
-    const auto z=space.normalize(initial),rows=physical_prior_rows(space,prior,z);
+    const auto z=space.normalize(initial);
+    const auto rows=physical_prior_rows(space,prior,z);
     for(std::size_t j=0;j<z.size();++j){
         auto lo=z,hi=z;lo[j]-=1e-5;hi[j]+=1e-5;
         const auto a=physical_prior_rows(space,prior,lo),b=physical_prior_rows(space,prior,hi);

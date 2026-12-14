@@ -529,3 +529,12 @@ if(BUILD_TESTING)
   target_link_libraries(eonopt_physical_prior_tests PRIVATE EONOpt::core)
   add_test(NAME physical_prior_joint COMMAND eonopt_physical_prior_tests)
 endif()
+
+# EOPT-158D/E: bound native task and independent report algebra audit.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/native_periodic_task.py tools/native_periodic_audit.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/native_periodic_task.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME native_periodic_task_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_periodic_task.py)
+endif()

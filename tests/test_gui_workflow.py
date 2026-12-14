@@ -37,7 +37,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual([e['envelope']['payload'] for e in result['entries']],list(payloads.values()))
                 gui.publish(output,result)
                 self.assertEqual(workflow.verify(request,output),result)
-                self.assertEqual(audit.call_count,6)
+                self.assertEqual(audit.call_count,2*len(gui.PROVIDERS))
                 with self.assertRaises(FileExistsError):
                     gui.publish(output,result)
                 forged = copy.deepcopy(result)

@@ -86,9 +86,24 @@ class JsonDriver(unittest.TestCase):
     def test_physical_prior_and_sample(self):
         request=fixture()
         request['parameters'][0].update(prior_mean=1.8*UNIT,prior_sd=.2*UNIT)
-        result=self.invoke('fit',request)
-        self.assertEqual(result.returncode,0,result.stderr)
-        v=json.loads(result.stdout)
+        # Run this new prior case through the real bound task controller;
+        # no second fit for audit or GUI delivery.
+        sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+        import native_periodic_task as task
+        import gui_view as gui
+        with tempfile.TemporaryDirectory(prefix='native periodic task ') as d:
+            root=Path(d);path=root/'request.json';path.write_text(json.dumps(request))
+            plan=task.preview(path,EXE)
+            job=root/'job';task.prepare(path,EXE,job,plan['task_sha256'])
+            state=task.run(job);self.assertEqual(task.verify(job),state)
+            self.assertEqual(task.run(job),state)
+            v=json.loads((job/'result.json').read_text())
+            view_request=root/'view-request.json';view_request.write_bytes(gui.canonical({
+                'schema':gui.REQUEST,'kind':'native-periodic','evidence':{'root':'job'}}))
+            view=gui.build(view_request,root/'view.json')
+            gui.publish(root/'view.json',view)
+            self.assertEqual(gui.verify(view_request,root/'view.json'),view)
+            self.assertEqual(view['payload']['result'],v)
         self.assertEqual(v['status'],'stationary')
         self.assertEqual(v['data_rank'],1)
         self.assertEqual(v['augmented_rank'],1)
