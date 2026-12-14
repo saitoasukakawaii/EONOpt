@@ -85,8 +85,10 @@ def initialize(root, spec, points, workers, ranks, walltime, resources=None, exp
                 any(not isinstance(k, str) or not re.fullmatch(r"[0-9a-f]{64}", k)
                     for k in expected_keys) or len(set(expected_keys)) != len(expected_keys)):
             raise ValueError("invalid frozen request keys")
+        invariant, _ = request(spec, frozen[0])
         for point, key in zip(frozen, expected_keys):
-            if digest(canonical(request(spec, point)[0])) != key:
+            req = dict(invariant, parameters=dict(zip(spec["parameters"], point)))
+            if digest(canonical(req)) != key:
                 raise ValueError("frozen request identity mismatch at initialization")
     flags = allocation_flags(spec, ranks, resources)
     material = material_identity(spec)
