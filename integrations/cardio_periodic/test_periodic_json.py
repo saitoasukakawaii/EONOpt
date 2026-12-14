@@ -112,11 +112,19 @@ class JsonDriver(unittest.TestCase):
         self.assertAlmostEqual(v['map_objective'],v['training_objective']+v['prior_objective'],places=10)
         x=v['parameters'][0]['value']
         self.assertAlmostEqual(v['prior_residual'][0],(x-1.8*UNIT)/(.2*UNIT),places=10)
-        sampled=self.invoke('sample-training',request)
-        self.assertEqual(sampled.returncode,0,sampled.stderr)
-        s=json.loads(sampled.stdout)
-        self.assertEqual(s['training_model_callbacks'],1)
-        self.assertEqual(s['holdout_model_callbacks'],0)
+        import native_periodic_sample as sample
+        import eonopt_run as runner
+        with tempfile.TemporaryDirectory(prefix='native periodic sample ') as d:
+            root=Path(d);path=root/'request.json';path.write_text(json.dumps(request))
+            spec=sample.spec(path,EXE,120)
+            self.assertEqual(spec['responses'],['training_objective','training_cost_1'])
+            receipt=runner.run(spec,[request['parameters'][0]['initial']],root/'cache')
+            self.assertGreater(receipt['responses'][0],0.)
+            self.assertEqual(receipt['responses'][0],receipt['responses'][1])
+            self.assertTrue(runner.run(spec,[request['parameters'][0]['initial']],root/'cache')['cache_hit'])
+            s=json.loads((root/'cache'/receipt['key']/receipt['attempt']/'sample-report.json').read_text())
+            self.assertEqual(s['training_model_callbacks'],1)
+            self.assertEqual(s['holdout_model_callbacks'],0)
         request['parameters'][0]['prior_sd']=0.
         self.assertNotEqual(self.invoke('validate',request).returncode,0)
 

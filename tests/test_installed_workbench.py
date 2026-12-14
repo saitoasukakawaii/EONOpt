@@ -75,6 +75,7 @@ def main():
         invoke("gui_workflow.py","--help")
         invoke("gui_model_map.py","--help")
         invoke("native_periodic_task.py","--help")
+        invoke("native_periodic_sample.py","--help")
         # Exercise the relocated GUI-bound controller and workflow, not
         # only --help. Reuse the same manufactured model specification.
         sys.path.insert(0,str(tools))

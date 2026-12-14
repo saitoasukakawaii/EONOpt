@@ -532,7 +532,7 @@ endif()
 
 # EOPT-158D/E: bound native task and independent report algebra audit.
 if(EONOPT_INSTALL_PYTHON_TOOLS)
-  install(FILES tools/native_periodic_task.py tools/native_periodic_audit.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES tools/native_periodic_task.py tools/native_periodic_audit.py tools/native_periodic_sample.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
   install(FILES docs/native_periodic_task.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)

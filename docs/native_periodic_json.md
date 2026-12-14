@@ -42,3 +42,22 @@ recovery in SI/log coordinates, stationarity, held-out objective, budget
 isolation and invalid request rejection. No historical fixture was
 locally rerun. Native build and test have been registered in CI; results
 remain pending until the exact head is executed.
+
+## EOPT-158F: receipt-backed sensitivity sampling
+
+    python native_periodic_sample.py space --request request.json > space.txt
+    python native_periodic_sample.py spec --request request.json --runner /path/to/eonopt-periodic-json --output spec.json
+
+Use space.txt with design_receipts.py (Sobol or Morris) and spec.json
+with local_sensitivity.py and the existing response collection/replay
+workflow. Output names are training_objective, training_cost_1, ... in
+training experiment order, all dimensionless. The worker replaces only
+the initial parameter vector with the requested sample and evaluates
+one training batch without fitting, priors or holdout calls. Exact native
+request, binary, worker and effective runner identities are bound by
+normal receipts. The existing native sensitivity reducer is unchanged.
+Campaign row count and per-row training batch size determine the cost;
+cache reuse is conditional on the existing deterministic receipt rules.
+This interface does not claim that arbitrary supplied physics is correct,
+or interpret cost sensitivity as parameter identifiability. Native test
+executes one real sample through the external runner and verifies reuse.
