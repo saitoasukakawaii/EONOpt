@@ -49,6 +49,9 @@ inline PhysicalMapResult fit_physical_map(const ScaledJointProblem& problem,cons
     const auto z0=space.normalize(initial);
     (void)physical_prior_rows(space,priors,z0);
     TrustOptions control=options;
+    // Smooth deterministic least squares may have a nonzero MAP minimum.
+    // Use resolved projected gradients only in the tiny roundoff regime.
+    control.roundoff_polish=true;
     control.max_evaluations=std::min(control.max_evaluations,model_budget/nt);
     struct Snapshot {Vector z;JointLinearization data;PriorRows prior;};
     std::optional<Snapshot> current,trial;

@@ -15,12 +15,16 @@ struct TrustOptions {
     std::size_t max_iterations=200,max_evaluations=201,max_actions=5000,max_cg_iterations=100;
     double gradient_tolerance=1e-8,cg_relative_tolerance=.1;
     double initial_radius=.25,min_radius=1e-12,max_radius=10.,accept_ratio=.1;
+    // Opt-in for smooth, deterministic objectives with reliable gradients.
+    // This is a finite-precision polishing step, not a relaxed KKT test.
+    bool roundoff_polish=false;
 };
 struct TrustResult {
     Vector x,gradient;
     double value=0.,projected_gradient=0.,radius=0.;
     std::size_t iterations=0,evaluations=0,actions=0,accepted=0,rejected=0,negative_curvature=0;
     TrustStop stop=TrustStop::iteration_limit;
+    std::size_t roundoff_polish_steps=0;
 };
 namespace trust_detail {
 inline void require(bool ok,const char* why){if(!ok)throw std::invalid_argument(why);}
@@ -149,11 +153,33 @@ inline TrustResult trust_newton(const TrustValueGradient& fg,const TrustHessianA
             const double f=evaluate(trial,tg),actual=out.value-f;
             const double rho=actual/pred;
             if(!std::isfinite(actual)||!std::isfinite(rho))throw std::domain_error("nonfinite trust ratio");
+            const bool ordinary_accept=rho>=o.accept_ratio&&actual>0.;
+            // A nonzero least-squares minimum may have a predicted decrease
+            // smaller than the accuracy of its reported objective even
+            // while its gradient is resolved. Do not certify descent from
+            // those indistinguishable function values. For explicitly
+            // opted-in smooth problems, accept only a tiny positive-model-
+            // reduction step with a strongly improved projected gradient.
+            // The ordinary KKT, evaluation, action and iteration gates
+            // remain unchanged; neither enlarge the radius nor declare
+            // convergence on the basis of this exceptional acceptance.
+            bool polish=false;
+            if(o.roundoff_polish&&!ordinary_accept){
+                const double eps=std::numeric_limits<double>::epsilon();
+                const double resolution=128.*eps*std::max({1.,std::abs(out.value),std::abs(f)});
+                const double small_step=std::sqrt(eps)*std::max(1.,norm(out.x));
+                polish=pred<=resolution&&std::abs(actual)<=resolution&&
+                       norm(s)<=small_step&&
+                       projected_gradient(trial,tg,lo,hi)<=.25*out.projected_gradient;
+            }
             const double old_radius=out.radius;
-            if(rho<.25)out.radius=std::max(o.min_radius,.25*out.radius);
-            else if(rho>.75&&norm(s)>=.8*out.radius)out.radius=out.radius>=.5*o.max_radius?o.max_radius:2.*out.radius;
-            if(rho>=o.accept_ratio&&actual>0.){
+            if(!polish){
+                if(rho<.25)out.radius=std::max(o.min_radius,.25*out.radius);
+                else if(rho>.75&&norm(s)>=.8*out.radius)out.radius=out.radius>=.5*o.max_radius?o.max_radius:2.*out.radius;
+            }
+            if(ordinary_accept||polish){
                 out.x=std::move(trial);out.gradient=std::move(tg);out.value=f;++out.accepted;
+                if(polish)++out.roundoff_polish_steps;
             }else{
                 ++out.rejected;
                 if(out.radius==old_radius&&out.radius==o.min_radius){out.stop=TrustStop::radius_limit;return out;}
