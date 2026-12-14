@@ -134,7 +134,7 @@ def verify_problem(path, plan):
     gp.require(bounded(path) == gp.canonical(plan['problem']) + b'\n', 'problem differs from recomputed plan')
 
 
-def prepare_bound(config, request, problem, root, expected_plan_sha256):
+def prepare_bound(config, request, problem, root, expected_plan_sha256, *, max_total_model_callbacks=None):
     """Prepare only the exact approved plan; never dispatch a model."""
     import inverse_task as task
     plan = from_files(config, request)
@@ -149,7 +149,8 @@ def prepare_bound(config, request, problem, root, expected_plan_sha256):
                'specs': {x['name']: x['spec_sha256'] for x in plan['bindings']}}
     # The controller compares the binding against the very snapshot it
     # persists, before creating a task directory; no second prepare call.
-    return task.prepare(problem, root, plan_binding=binding)
+    return task.prepare(problem, root, plan_binding=binding,
+                        max_total_model_callbacks=max_total_model_callbacks)
 
 
 def main():
@@ -164,10 +165,12 @@ def main():
         if command == 'prepare':
             p.add_argument('--root', type=Path, required=True)
             p.add_argument('--expected-plan-sha256', required=True)
+            p.add_argument('--max-total-model-callbacks', type=int)
     a = parser.parse_args()
     try:
         if a.command == 'prepare':
-            task = prepare_bound(a.config, a.request, a.problem, a.root, a.expected_plan_sha256)
+            task = prepare_bound(a.config, a.request, a.problem, a.root, a.expected_plan_sha256,
+                                 max_total_model_callbacks=a.max_total_model_callbacks)
             print(gp.canonical(task).decode('ascii'))
             return
         plan = from_files(a.config, a.request)

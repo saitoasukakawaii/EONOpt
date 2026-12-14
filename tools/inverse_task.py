@@ -140,9 +140,46 @@ def bound_snapshot(problem, binding=None):
     return seal(body, 'task_sha256'), parsed
 
 
-def prepare(problem, root, *, plan_binding=None):
+def policy_snapshot(problem, binding=None, policy=None):
+    task, parsed = bound_snapshot(problem, binding)
+    if policy is None:
+        return task, parsed
+    require(isinstance(policy, dict) and set(policy) == {
+        'schema', 'max_total_model_callbacks'} and
+        policy['schema'] == 'eonopt.inverse-execution-policy.v1', 'invalid execution policy')
+    cap = policy['max_total_model_callbacks']
+    bound = task['max_declared_model_callbacks']
+    require(type(cap) is int and type(bound) is int and 0 < bound <= cap,
+            'total callback cap below one attempt or invalid')
+    body = {k: v for k, v in task.items() if k != 'task_sha256'}
+    body['execution_policy'] = policy
+    return seal(body, 'task_sha256'), parsed
+
+
+def budget_summary(task, attempt):
+    """Conservative reservations, not measured physical solver launches."""
+    policy = task.get('execution_policy')
+    if policy is None:
+        return None
+    require(isinstance(policy, dict) and set(policy) == {
+        'schema', 'max_total_model_callbacks'} and
+        policy['schema'] == 'eonopt.inverse-execution-policy.v1', 'invalid execution policy')
+    cap, bound = policy['max_total_model_callbacks'], task['max_declared_model_callbacks']
+    require(type(cap) is int and type(bound) is int and 0 < bound <= cap and
+            type(attempt) is int and 0 <= attempt <= cap // bound, 'invalid callback reservation')
+    used = attempt * bound
+    return {'max_total_model_callbacks': cap, 'reserved_model_callbacks': used,
+            'remaining_model_callbacks': cap - used,
+            'can_reserve_attempt': cap - used >= bound,
+            'accounting': 'full declared bound reserved before each dispatch; no refunds'}
+
+
+def prepare(problem, root, *, plan_binding=None, max_total_model_callbacks=None):
     root = Path(root).resolve()
-    task, _ = bound_snapshot(problem, plan_binding)
+    policy = (None if max_total_model_callbacks is None else
+              {'schema': 'eonopt.inverse-execution-policy.v1',
+               'max_total_model_callbacks': max_total_model_callbacks})
+    task, _ = policy_snapshot(problem, plan_binding, policy)
     root.mkdir(exist_ok=False)
     write(root / 'task.json', task)
     write(root / 'state.json', state(task, 'prepared', 0))
@@ -156,6 +193,7 @@ def load(root):
     require(value.get('schema') == 'eonopt.inverse-task-state.v1' and
             value.get('task_sha256') == task['task_sha256'] and value.get('phase') in STATES and
             type(value.get('attempt')) is int and value['attempt'] >= 0, 'invalid task state')
+    budget_summary(task, value['attempt'])
     return task, value
 
 
@@ -195,6 +233,16 @@ def status(root):
         phase = value['phase']
     result['status'] = phase
     result['max_declared_model_callbacks'] = task['max_declared_model_callbacks']
+    budget = budget_summary(task, value['attempt'])
+    if budget is not None:
+        result['execution_budget'] = budget
+    result['audit_recovery_available'] = False
+    if phase == 'audit_failed' and 'recoverable_report_sha256' in value:
+        try:
+            result['audit_recovery_available'] = (
+                sha(root / 'run/inverse_report.json') == value['recoverable_report_sha256'])
+        except OSError:
+            pass
     return result
 
 
@@ -239,20 +287,28 @@ def run(root, retry=False):
             return old  # no solver dispatch after completed audit
         require(old['phase'] == 'prepared' or (retry and old['phase'] in
                 ('execution_failed', 'audit_failed', 'running')), 'explicit retry required')
-        fresh, problem = bound_snapshot(task['problem_path'], task.get('plan_binding'))
+        fresh, problem = policy_snapshot(task['problem_path'], task.get('plan_binding'), task.get('execution_policy'))
         require(canonical(fresh) == canonical(task), 'task identity changed; prepare a new task')
+        budget = budget_summary(task, old['attempt'])
+        require(budget is None or budget['can_reserve_attempt'],
+                'cumulative callback budget exhausted; no dispatch')
         attempt = old['attempt'] + 1
+        # The atomic state publication reserves a full attempt before any
+        # dispatch. A failed/interrupted attempt never refunds this budget.
         write(root / 'state.json', state(task, 'running', attempt))
         phase = 'execution_failed'
+        recoverable_sha = None
         try:
             report = execute(problem, root / 'run')
             phase = 'audit_failed'
             require(report['identity'] == task['identity'], 'execution identity mismatch')
-            after, _ = bound_snapshot(task['problem_path'], task.get('plan_binding'))
+            after, _ = policy_snapshot(task['problem_path'], task.get('plan_binding'), task.get('execution_policy'))
             require(canonical(after) == canonical(task), 'task identity changed during execution')
             report_path = root / 'run/inverse_report.json'
             report_sha = sha(report_path)
-            require(canonical(read(report_path)) == canonical(report), 'execution report changed')
+            require(canonical(read(report_path)) == canonical(report) and
+                    sha(report_path) == report_sha, 'execution report changed')
+            recoverable_sha = report_sha
             checked = independent_audit(task['problem_path'], root / 'run')
             require(sha(report_path) == report_sha, 'report changed during audit')
             audit_path = root / 'audit.json'
@@ -261,8 +317,41 @@ def run(root, retry=False):
             write(root / 'state.json', final)
             return final
         except Exception as exc:
-            write(root / 'state.json', state(task, phase, attempt, error_kind=type(exc).__name__))
+            extra = {'error_kind': type(exc).__name__}
+            if phase == 'audit_failed' and recoverable_sha is not None:
+                extra['recoverable_report_sha256'] = recoverable_sha
+            write(root / 'state.json', state(task, phase, attempt, **extra))
             raise
+
+
+def recover_audit(root):
+    """Re-audit a frozen completed report after an audit failure, without dispatch."""
+    root = Path(root).resolve(strict=True)
+    with controller(root):
+        task, old = load(root)
+        require(not (root / 'run/controller.lock').exists(), 'inverse controller locked')
+        require(old['phase'] == 'audit_failed' and old['attempt'] > 0 and
+                'recoverable_report_sha256' in old, 'recoverable audit failure required')
+        fresh, _ = policy_snapshot(task['problem_path'], task.get('plan_binding'), task.get('execution_policy'))
+        require(canonical(fresh) == canonical(task), 'task identity changed')
+        report_path = root / 'run/inverse_report.json'
+        report_sha = old['recoverable_report_sha256']
+        require(sha(report_path) == report_sha, 'recoverable report changed')
+        report = read(report_path)
+        require(sha(report_path) == report_sha and report['identity'] == task['identity'],
+                'recoverable report changed or identity mismatch')
+        checked = independent_audit(task['problem_path'], root / 'run')
+        after, _ = policy_snapshot(task['problem_path'], task.get('plan_binding'), task.get('execution_policy'))
+        require(canonical(after) == canonical(task) and sha(report_path) == report_sha,
+                'task or report changed during recovery')
+        audit_path = root / 'audit.json'
+        # Validate the derived completion before publishing the audit/state.
+        audit_sha = hashlib.sha256(canonical(checked) + b'\n').hexdigest()
+        final = completed_state(task, old['attempt'], report, checked, report_sha, audit_sha)
+        write(audit_path, checked)
+        require(sha(audit_path) == audit_sha, 'audit changed during recovery')
+        write(root / 'state.json', final)
+        return final
 
 
 def verify_task(root):
@@ -272,7 +361,7 @@ def verify_task(root):
         task, old = load(root)
         require(old['phase'] == 'audited' and not (root / 'run/controller.lock').exists(),
                 'completed unlocked audit required')
-        fresh, _ = bound_snapshot(task['problem_path'], task.get('plan_binding'))
+        fresh, _ = policy_snapshot(task['problem_path'], task.get('plan_binding'), task.get('execution_policy'))
         require(canonical(fresh) == canonical(task), 'task identity changed')
         report_path, audit_path = root / 'run/inverse_report.json', root / 'audit.json'
         require(sha(report_path) == old['report_sha256'] and
@@ -292,7 +381,8 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     cmd = sub.add_parser('prepare')
     cmd.add_argument('--problem', type=Path, required=True)
-    for name in ('run', 'status', 'verify'):
+    cmd.add_argument('--max-total-model-callbacks', type=int)
+    for name in ('run', 'status', 'verify', 'recover-audit'):
         cmd = sub.add_parser(name)
         if name == 'run':
             cmd.add_argument('--retry', action='store_true')
@@ -300,8 +390,10 @@ def main():
         cmd.add_argument('--root', type=Path, required=True)
     a = parser.parse_args()
     try:
-        result = (prepare(a.problem, a.root) if a.command == 'prepare' else
+        result = (prepare(a.problem, a.root, max_total_model_callbacks=a.max_total_model_callbacks)
+                  if a.command == 'prepare' else
                   run(a.root, a.retry) if a.command == 'run' else
+                  recover_audit(a.root) if a.command == 'recover-audit' else
                   verify_task(a.root) if a.command == 'verify' else status(a.root))
         print(canonical(result).decode('ascii'))
     except Exception as exc:

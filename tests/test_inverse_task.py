@@ -131,5 +131,82 @@ class ControllerTests(unittest.TestCase):
         self.exe.assert_called_once()
 
 
+    def capped_root(self, cap):
+        root = self.root.parent / 'capped'
+        task.prepare(self.problem, root, max_total_model_callbacks=cap)
+        return root
+
+    def test_invalid_total_cap_creates_no_task(self):
+        for cap in (0, -1, 23, True, 24.5):
+            with self.subTest(cap=cap):
+                with self.assertRaisesRegex(ValueError, 'total callback cap'):
+                    self.capped_root(cap)
+                self.assertFalse((self.root.parent / 'capped').exists())
+        self.exe.assert_not_called()
+
+    def test_reservation_before_dispatch_and_failed_retry_cap(self):
+        root = self.capped_root(48)
+        def fail(problem, run_root):
+            active = task.read(root/'state.json')
+            self.assertEqual(active['phase'], 'running')
+            self.assertEqual(active['attempt'], self.exe.call_count)
+            self.assertEqual(task.status(root)['execution_budget']['reserved_model_callbacks'],
+                             24*self.exe.call_count)
+            raise RuntimeError('failed dispatch')
+        self.exe.side_effect = fail
+        for retry in (False, True):
+            with self.assertRaisesRegex(RuntimeError, 'failed dispatch'):
+                task.run(root, retry=retry)
+        budget = task.status(root)['execution_budget']
+        self.assertEqual(budget['remaining_model_callbacks'], 0)
+        self.assertFalse(budget['can_reserve_attempt'])
+        old = (root/'state.json').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'cumulative callback budget exhausted'):
+            task.run(root, retry=True)
+        self.assertEqual(self.exe.call_count, 2)
+        self.assertEqual((root/'state.json').read_bytes(), old)
+
+    def test_interrupted_attempt_consumes_reservation(self):
+        root = self.capped_root(24)
+        plan, _ = task.load(root)
+        task.write(root/'state.json', task.state(plan, 'running', 1))
+        self.assertEqual(task.status(root)['status'], 'interrupted')
+        with self.assertRaisesRegex(ValueError, 'cumulative callback budget exhausted'):
+            task.run(root, retry=True)
+        self.exe.assert_not_called()
+
+    def test_audit_only_recovery_with_exhausted_budget(self):
+        root = self.capped_root(24)
+        self.audit.side_effect = ValueError('audit temporarily unavailable')
+        with self.assertRaisesRegex(ValueError, 'temporarily unavailable'):
+            task.run(root)
+        status = task.status(root)
+        self.assertEqual(status['status'], 'audit_failed')
+        self.assertTrue(status['audit_recovery_available'])
+        self.assertEqual(status['execution_budget']['remaining_model_callbacks'], 0)
+        self.audit.side_effect = None
+        result = task.recover_audit(root)
+        self.assertEqual(result['attempt'], 1)
+        self.assertEqual(result['phase'], 'audited')
+        self.assertEqual(task.verify_task(root), result)
+        self.assertEqual(task.run(root), result)
+        self.exe.assert_called_once()
+
+    def test_audit_recovery_rejects_changed_report(self):
+        root = self.capped_root(24)
+        self.audit.side_effect = ValueError('audit failed')
+        with self.assertRaises(ValueError):
+            task.run(root)
+        old = (root/'state.json').read_bytes()
+        path = root/'run/inverse_report.json'
+        path.write_bytes(path.read_bytes()+b'\n')
+        self.assertFalse(task.status(root)['audit_recovery_available'])
+        with self.assertRaisesRegex(ValueError, 'recoverable report changed'):
+            task.recover_audit(root)
+        self.assertEqual((root/'state.json').read_bytes(), old)
+        self.exe.assert_called_once()
+        self.audit.assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()

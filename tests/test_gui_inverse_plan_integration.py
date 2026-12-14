@@ -21,7 +21,9 @@ class PlanIntegration(unittest.TestCase):
             gp.publish(problem,plan['problem'])
             planner.verify_problem(problem,plan)
             job = root/'job'
-            prepared = planner.prepare_bound(cfg, req, problem, job, plan['plan_sha256'])
+            prepared = planner.prepare_bound(cfg, req, problem, job, plan['plan_sha256'],
+                                             max_total_model_callbacks=46)
+            self.assertEqual(task.status(job)['execution_budget']['remaining_model_callbacks'], 46)
             self.assertEqual(prepared['plan_binding']['plan_sha256'], plan['plan_sha256'])
             self.assertEqual(prepared['plan_binding']['contract_sha256'], plan['contract_sha256'])
             self.assertEqual(prepared['plan_binding']['request_sha256'], plan['request_sha256'])
@@ -33,6 +35,7 @@ class PlanIntegration(unittest.TestCase):
             self.assertFalse((job/'run').exists())
             status = task.run(job)
             self.assertTrue(status['stationary'])
+            self.assertEqual(task.status(job)['execution_budget']['remaining_model_callbacks'], 0)
             self.assertEqual(status['data_rank'],1)
             self.assertGreater(status['actual_solver_calls'],0)
             self.assertLessEqual(status['verified_receipts'],46)
@@ -52,6 +55,7 @@ class PlanIntegration(unittest.TestCase):
                 gui.publish(view,v)
                 self.assertEqual(gui.verify(view_request,view),v)
                 self.assertEqual(v['payload']['source']['plan_sha256'], plan['plan_sha256'])
+                self.assertEqual(v['payload']['completion']['execution_budget']['reserved_model_callbacks'], 46)
                 self.assertAlmostEqual(v['payload']['experiments']['holdout'][0]['responses'][0]['final_prediction'],
                                        3000*expected,places=5)
                 self.assertEqual((job/'run/inverse_report.json').read_bytes(),raw)
