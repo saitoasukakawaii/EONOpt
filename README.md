@@ -81,3 +81,5 @@ The [Slurm sensitivity controller](docs/slurm_sensitivity.md) binds pending nati
 ### Sensitivity campaign delivery (EOPT-133–135)
 
 [Finalize and independently verify](docs/sensitivity_delivery.md) complete local or Slurm response campaigns with their evaluation identity, native statistical results and canonical response digests. No additional physical solves are needed.
+
+Independent offline sensitivity statistics audit: [EOPT-136–138](docs/sensitivity_audit.md). Reconstruct Morris/Jansen indices from trusted design geometry and shards without calling the native CLI; reject a rehashed but numerically incorrect delivery.
