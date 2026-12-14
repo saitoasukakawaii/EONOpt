@@ -71,6 +71,7 @@ def main():
         invoke("gui_parameters.py","--help")
         invoke("gui_parameters.py","units")
         invoke("gui_parameter_editor.py","--help")
+        invoke("gui_inverse_plan.py","--help")
         print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
 
 

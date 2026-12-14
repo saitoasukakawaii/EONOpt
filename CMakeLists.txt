@@ -496,3 +496,13 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME gui_parameter_editor COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_parameter_editor.py)
 endif()
+
+# EOPT-156B: bind a GUI parameter contract to an executable inverse problem.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/gui_inverse_plan.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/gui_inverse_plan.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME gui_inverse_plan COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_inverse_plan.py)
+  add_test(NAME gui_inverse_plan_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_inverse_plan_integration.py)
+endif()
