@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 from eonopt_run import read_json, write_json, run
 from interface_adjoint import reduced_derivatives
+from interface_operator import ReducedInterfaceOperator
 
 
 def gate(ok, why):
@@ -108,7 +109,37 @@ def main():
     reference_gradient=[math.fsum(a*b for a,b in zip(c,weights)) for c in reference]
     gradient_error=relative(out["gradient"],reference_gradient)
     objective_error=relative(out["gradient"],direct_gradient)
-    report={"schema":1,"parameters":p,"accepted_pressure_history_pa":q,
+    # Reuse existing replay partials and independently coupled FD columns.
+    # No additional native solves or dense reduced Jacobian in the action path.
+    operator=ReducedInterfaceOperator(transpose(cq),transpose(cp),transpose(cy),transpose(cz))
+    direction=[.7,-.3,.5]
+    other=[-.2,.8,.4]
+    prior=[.1,.2,.3]
+    damping=.05
+    def dot(a,b):
+        return math.fsum(x*y for x,y in zip(a,b))
+    jv,_,fwd=operator.tangent(direction)
+    jt,_,rev=operator.transpose(weights)
+    hv,normal_residual=operator.gauss_newton(direction,prior,damping)
+    hu,_=operator.gauss_newton(other,prior,damping)
+    ref_jv=[dot(row,direction) for row in transpose(reference)]
+    ref_hv=[dot(col,ref_jv)+(a+damping)*v for col,a,v in zip(reference,prior,direction)]
+    def identity_error(a,b):
+        return abs(a-b)/max(1.,abs(a),abs(b))
+    action_audit={
+        "tangent_fd_relative_error":relative(jv,ref_jv),
+        "transpose_fd_relative_error":relative(jt,reference_gradient),
+        "normal_fd_relative_error":relative(hv,ref_hv),
+        "transpose_dot_error":identity_error(dot(jv,weights),dot(direction,jt)),
+        "normal_symmetry_error":identity_error(dot(other,hv),dot(direction,hu)),
+        "normal_energy_error":identity_error(dot(direction,hv),dot(jv,jv)+sum(
+            (a+damping)*v*v for a,v in zip(prior,direction))),
+        "max_linear_residual":max(fwd,rev,normal_residual),
+        "direction":direction,"other_direction":other,"prior_diagonal":prior,
+        "damping":damping,"tangent":jv,"transpose":jt,"normal_action":hv,
+        "reference_tangent":ref_jv,"reference_normal_action":ref_hv,
+    }
+    report={"schema":1,"reduced_operator_audit":action_audit,"parameters":p,"accepted_pressure_history_pa":q,
             "replay_observation_error":replay_error,"replay_max_junction_m3":balance,
             "weighted_observation_jacobian_column_relative_errors":column_error,
             "gradient_relative_error":gradient_error,"objective_fd_relative_error":objective_error,
@@ -124,6 +155,12 @@ def main():
     print(json.dumps({k:v for k,v in report.items() if k not in ("receipts","partial_blocks","weighted_jacobian","reference_weighted_jacobian_columns","interface_pressure_tangent_columns")},allow_nan=False))
     gate(max(column_error)<5e-3 and gradient_error<5e-3 and objective_error<5e-3,
          "reduced interface adjoint disagrees with independent fully coupled nonlinear FD")
+    gate(max(action_audit[k] for k in ("tangent_fd_relative_error","transpose_fd_relative_error",
+                                      "normal_fd_relative_error"))<1e-2,
+         "reduced operator differs from independent coupled FD")
+    gate(max(action_audit[k] for k in ("transpose_dot_error","normal_symmetry_error",
+                                      "normal_energy_error","max_linear_residual"))<1e-8,
+         "reduced operator algebra audit failed")
 
 
 if __name__=="__main__":
