@@ -434,3 +434,13 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME inverse_task_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inverse_task_view.py)
 endif()
+
+# EOPT-155E: common audited GUI envelope, with lazy provider discovery.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/gui_view.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/gui_view.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME gui_view_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_view.py)
+  add_test(NAME gui_view_integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_view_integration.py)
+endif()

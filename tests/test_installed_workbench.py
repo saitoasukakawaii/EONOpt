@@ -64,6 +64,8 @@ def main():
         invoke("inverse_task.py","--help")
         invoke("sensitivity_view.py","--help")
         invoke("inverse_task_view.py","--help")
+        invoke("gui_view.py","--help")
+        invoke("gui_view.py","capabilities")
         print("INSTALLED_WORKBENCH relocation, analytic inverse, independent audit, zero-call resume PASS")
 
 
