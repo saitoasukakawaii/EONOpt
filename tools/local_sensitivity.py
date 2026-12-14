@@ -1,7 +1,6 @@
 """Run pending sensitivity batches using the existing verified solver cache."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -67,6 +66,7 @@ def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1):
     except FileExistsError:
         raise ValueError('controller locked; inspect running processes before recovery') from None
     try:
+        require(isinstance(plan, dict), 'invalid collection plan')
         digest, invariant, runner_sha = evaluation_identity(spec, manifest)
         require(plan.get('evaluation_sha256') == digest, 'evaluation identity mismatch')
         require(spec.get('responses') == [x['name'] for x in plan['outputs']],
@@ -78,6 +78,10 @@ def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1):
             req = request_for(invariant, manifest['parameters'], row['point'])
             key = request_key(req)
             groups.setdefault(key, []).append(row)
+        # The existing collection was validated once. Group membership comes only
+        # from that trusted pending batch; do not rehash the full design per row.
+        require(len(paths) + len(groups) <= collection.MAX_SHARDS, 'shard count limit')
+        published_bytes = sum(path.stat().st_size for path in paths)
         accepted = 0
         cached = 0
         new = 0
@@ -102,21 +106,26 @@ def execute(spec, manifest, plan, root, shards_dir, size, index, workers=1):
             for future in as_completed(jobs):
                 key, rows = jobs[future]
                 ids = [row['id'] for row in rows]
+                phase = 'solve'
                 try:
                     values, hit = future.result()
-                    result = {'schema': 'eonopt.batch-result.v1',
-                              'batch_sha256': batch['batch_sha256'],
-                              'rows': [{'id': row_id, 'values': values} for row_id in ids]}
-                    shard = batches.accept(manifest, plan, batch, result)
+                    phase = 'publish'
+                    shard = {'schema': 'eonopt.response-shard.v1',
+                             'collection_sha256': plan['collection_sha256'],
+                             'rows': [{'id': row_id, 'values': values} for row_id in ids]}
+                    size_bytes = len(dr.canonical(shard)) + 1
+                    require(published_bytes + size_bytes <= collection.MAX_INPUT_BYTES,
+                            'aggregate shard byte limit')
                     name = dr.digest(dr.canonical([plan['collection_sha256'], key, ids]))
                     batches.publish_shard(folder / ('local-' + name + '.json'), shard)
+                    published_bytes += size_bytes
                     accepted += len(ids)
                     cached += int(hit)
                     new += int(not hit)
                 except (ValueError, OverflowError, TypeError, KeyError,
                         RuntimeError, OSError, subprocess.SubprocessError) as exc:
                     failures.append({'row_ids': ids, 'request_sha256': key,
-                                     'kind': failure_kind(exc)})
+                                     'kind': failure_kind(exc), 'phase': phase})
         # Report in native order, not completion order.
         order = {row['id']: i for i, row in enumerate(batch['rows'])}
         failures.sort(key=lambda x: order[x['row_ids'][0]])
