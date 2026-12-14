@@ -549,3 +549,12 @@ if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME archive_native_conservation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_archive_native_conservation.py)
   add_test(NAME qualification_replay_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_qualification_replay.py)
 endif()
+
+# EOPT-161A: one trusted local GUI task protocol for both inverse backends.
+if(EONOPT_INSTALL_PYTHON_TOOLS)
+  install(FILES tools/gui_task.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES docs/gui_task.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
+endif()
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+  add_test(NAME unified_gui_task COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_task.py)
+endif()
