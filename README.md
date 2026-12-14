@@ -61,3 +61,7 @@ real coupled-model application qualification remain separate acceptance gates.
 ### Identity-bound sensitivity replay (EOPT-120–122)
 
 For out-of-order parallel solver responses, use the [design receipt workbench](docs/design_receipts.md). It binds native design, parameter space and exact CLI binary, reorders rows by identity, and returns named multi-response indices without running extra physical solves.
+
+### Resumable response collection (EOPT-123–125)
+
+Use the [response collection workbench](docs/response_collection.md) to bind a sensitivity design to a declared evaluation identity and ordered output schema, collect immutable response shards from parallel workers, identify missing rows, reject conflicting duplicates, and atomically publish a complete table for the existing native replay. Collection does not invoke the physical solver or recompute accepted samples.
