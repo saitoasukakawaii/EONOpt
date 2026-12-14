@@ -396,7 +396,7 @@ jobs:
           bash tools/ci_ubuntu_apt.sh pkg-config libyaml-cpp-dev libjsoncpp-dev
           test "$(git -C periodic-cardio0d rev-parse HEAD)" = ffe5a34bdd2a96a44e776d3cc38a38baabc86092
           cmake -S integrations/cardio_periodic -B periodic-build -DCMAKE_BUILD_TYPE=Release -DEON_CARDIO0D_SOURCE_DIR="$PWD/periodic-cardio0d"
-          cmake --build periodic-build --target test_periodic_inverse test_joint_periodic_inverse --parallel 2
+          cmake --build periodic-build --target test_periodic_inverse test_joint_periodic_inverse test_mapped_periodic_inverse --parallel 2
           ctest --test-dir periodic-build -V --output-on-failure
           python3 integrations/cardio_periodic/audit_periodic.py periodic-build/periodic.csv periodic-build/audit.json
           python3 integrations/cardio_periodic/audit_joint_periodic.py periodic-build/joint-periodic.csv periodic-build/joint-periodic-rows.csv periodic-build/joint-audit.json

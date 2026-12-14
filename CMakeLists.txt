@@ -515,3 +515,10 @@ endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)
   add_test(NAME gui_workflow_contract COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gui_workflow.py)
 endif()
+
+# Unit-factor pullback is independent of optional native dependencies.
+if(BUILD_TESTING)
+  add_executable(eonopt_physical_unit_map_tests tests/test_physical_unit_map.cpp)
+  target_link_libraries(eonopt_physical_unit_map_tests PRIVATE EONOpt::core)
+  add_test(NAME physical_unit_map COMMAND eonopt_physical_unit_map_tests)
+endif()

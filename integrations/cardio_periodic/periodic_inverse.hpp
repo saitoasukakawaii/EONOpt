@@ -122,6 +122,7 @@ public:
         }
     }
     const std::vector<std::string>& parameter_labels()const noexcept{return labels_;}
+    std::size_t observation_count()const noexcept{return slots_.size();}
 
     Evaluation evaluate(const Vector& physical)const{
         using namespace be::trajectory_detail;
