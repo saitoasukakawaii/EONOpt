@@ -15,9 +15,29 @@ identity, archived task/result/audit hashes, re-audits the native periodic
 rows and GUI view, verifies the training-only sample receipt and raw
 multi-coupled field/response hashes and endpoint values, and checks
 predeclared recovery, condition, rank, covariance, budget and objective
-gates. The multi-coupled evidence was independently audited on its original
-runtime during the numerical CI; the offline gate does not re-run that
-native conservation or solver kernel. Hashes are not signatures.
+gates.
+
+## EOPT-160A: relocated raw numerical replay
+
+The offline gate additionally reconstructs each native inventory and
+junction balance from archived exchange/ledger CSVs, checks the full
+time horizon, staged input and request digests, reference observation
+identity, and recomputes the independent inverse receipt audit using
+explicit archived specification paths. Original problem bytes and
+request identities are never rewritten to achieve relocation. The
+recomputed data rank, projected gradient, covariance inverse residual,
+condition and covariance summary are checked against the archived
+acceptance record. The independent receipt audit rejects any optimizer
+or sensitivity record attributed to a held-out experiment. The native
+sensitivity sample is also bound to the approved fit request and exact
+sample coordinates. No executable, native solver or original checkout
+path is needed for these offline checks. Hashes are not signatures.
+
+Six standalone conservation regression methods ran locally, with
+exact Git blobs c3283ff3fa889dc49ee8c71ce101c779d9f72404 (source)
+and 5756885443f09042ac452e514c8c3d2fd8ee214e (test). The full
+relocated coupled evidence gate and additional receipt tests still
+require actual CI/artifacts. No historical physical simulation rerun.
 
 An emitted qualification receipt marks only the declared synthetic scope.
 production_release_approved is deliberately false. Actual GUI frontend

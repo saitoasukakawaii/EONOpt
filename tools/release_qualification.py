@@ -11,6 +11,8 @@ import gui_parameters as gp
 import gui_view as gui
 import inverse_task as storage
 import native_periodic_task as periodic
+import archive_native_conservation as conservation
+import audit_inverse
 
 CORE={'core','optional-backends','integration','dakota-runtime','slurm-runtime','combined-install',
       'eonsim-kernel-derivatives','eonsim-global-stage','cardio-native-inverse',
@@ -59,7 +61,7 @@ def native_rows(folder):
     return [v for key in sorted(lookup) for v in lookup[key]]
 
 
-def raw_case(root,row):
+def raw_case(root,row,runner_sha):
     key=sha_string(row['key'])
     receipt=storage.read(root/key/'success.json')
     require(receipt['key']==key and receipt['status']=='success' and
@@ -73,7 +75,18 @@ def raw_case(root,row):
     for name,digest in row['raw_sha256'].items():
         require(storage.sha(folder/'native'/name)==sha_string(digest),'raw native field hash mismatch')
     require(native_rows(folder/'native')==receipt['responses'],'raw field response mismatch')
-    return key
+    request=storage.read(folder/'request.json')
+    require(storage.digest(request)==key and request['deterministic'] is True and
+            runner_sha in request['identity_files'].values(),'native request or binary identity mismatch')
+    require(set(request['inputs'])=={'graph.eon','coupled_model.py','multiscale_graph.py','audit_multiscale_gui.py'},
+            'native staged inputs incomplete')
+    for name,item in request['inputs'].items():
+        require(storage.sha(folder/name)==sha_string(item['sha256']),'native staged input changed')
+    audited=conservation.audit(folder/'native',expected_end=.012)
+    stored=gp.read(folder/'native-audit.json')
+    require(set(audited)==set(stored) and all(math.isclose(x,finite(stored[k]),rel_tol=2e-8,abs_tol=1e-15)
+            for k,x in audited.items()),'native conservation audit mismatch')
+    return key,request
 
 
 def multi_summary(value,source):
@@ -112,10 +125,64 @@ def multi_gate(root,source):
     for summary,raw in [('training_initial','data_objective_initial'),('training_final','data_objective_final'),
                         ('holdout_initial','holdout_initial'),('holdout_final','holdout_final')]:
         require(v[summary]==report[raw],'multi objective identity')
-    refs=[raw_case(root/'truth',r) for r in v['reference_evidence']]
-    keys=[raw_case(root/'job/run/evaluations',r) for r in v['native_evidence']]
-    require(len(refs)==len(set(refs))==3 and len(keys)==len(set(keys)) and
+    binary=sha_string(v['runner_sha256'])
+    refs=[raw_case(root/'truth',r,binary) for r in v['reference_evidence']]
+    cases=[raw_case(root/'job/run/evaluations',r,binary) for r in v['native_evidence']]
+    keys=[k for k,_ in cases]
+    require(len(refs)==len({k for k,_ in refs})==3 and len(keys)==len(set(keys)) and
             set(keys)=={r['key'] for r in report['evaluation_receipts']},'multi raw evidence coverage')
+    problem=storage.read(root/'problem.json')
+    require([p['name'] for p in problem['parameters']]==['inlet_R','outlet_R'] and
+            [(e['name'],e['role']) for e in problem['experiments']]==[
+                ('train_a','train'),('train_b','train'),('holdout','holdout')],
+            'multi declared experiment layout')
+    require(storage.sha(root/'problem.json')==plan['identity']['problem_sha256'] and
+            report['identity']==plan['identity'],'multi frozen problem identity')
+    expected={e['name']:e for e in problem['experiments']}
+    seen=set()
+    for key,request in refs:
+        name=request['identity']['configuration_id']
+        require(name in expected and name not in seen and request['parameters']==dict(zip(report['names'],v['truth'])),
+                'native reference identity')
+        seen.add(name)
+        static=dict(request);static.pop('parameters')
+        require(storage.digest(static)==plan['identity']['runtime_material'][name],
+                'native reference material differs from inverse')
+        truth=storage.read(root/'truth'/key/'success.json')['responses']
+        require(truth==expected[name]['observed'],'native truth observation mismatch')
+    require(seen==set(expected),'native reference experiment coverage')
+    # Rerun the independent numerical receipt audit after relocation.
+    # Original absolute paths stay in the hashed problem; only the known
+    # archived model spec paths are supplied explicitly.
+    spec_paths={name:root/(name+'.json') for name in expected}
+    checked=audit_inverse.audit(root/'problem.json',root/'job/run',archived_specs=spec_paths)
+    original=storage.read(root/'job/audit.json')
+    for name in ('schema','verified_receipts','unique_evaluations','data_rank','parameter_count','data_rank_relative_threshold','scope'):
+        require(checked[name]==original[name],'relocated receipt audit mismatch')
+    for name in ('projected_gradient','posterior_inverse_error'):
+        require(math.isclose(checked[name],original[name],rel_tol=2e-8,abs_tol=1e-12),
+                'relocated numeric audit mismatch')
+    require(len(checked['scaled_qr_pivots'])==len(original['scaled_qr_pivots']) and
+            all(math.isclose(a,b,rel_tol=2e-8,abs_tol=1e-12)
+                for a,b in zip(checked['scaled_qr_pivots'],original['scaled_qr_pivots'])),
+            'relocated rank pivot mismatch')
+    require(checked['data_rank']==2 and checked['projected_gradient']<=problem['options']['gradient_tolerance'],
+            'relocated numerical qualification failed')
+    # Recompute the two-column condition and check the archived covariance
+    # summary against the independently audited report, not just positivity.
+    cols=report['physical_weighted_sensitivity_columns']
+    dot=lambda a,b:math.fsum(x*y for x,y in zip(a,b))
+    a,b,c=dot(cols[0],cols[0]),dot(cols[0],cols[1]),dot(cols[1],cols[1])
+    det=math.fsum((cols[0][i]*cols[1][j]-cols[0][j]*cols[1][i])**2
+                  for i in range(len(cols[0])) for j in range(i))
+    largest=.5*(a+c+math.hypot(a-c,2*b))
+    require(det>0 and largest>0,'relocated data rank gate')
+    condition=largest/math.sqrt(det)
+    require(math.isclose(condition,v['data_jacobian_condition'],rel_tol=2e-8,abs_tol=1e-12),
+            'relocated data condition mismatch')
+    for arow,brow in zip(v['physical_covariance'],report['posterior']['covariance']):
+        require(len(arow)==len(brow)==2 and all(math.isclose(a,b,rel_tol=2e-7,abs_tol=1e-12)
+                 for a,b in zip(arow,brow)),'relocated covariance summary mismatch')
     delivered=storage.verify(storage.read(root/'workflow.json'),'workflow_sha256')
     require(delivered['workflow_sha256']==v['workflow_sha256'],'multi workflow identity')
     return {'acceptance_sha256':v['acceptance_sha256'],'data_rank':2,
@@ -141,6 +208,20 @@ def periodic_gate(root,source):
             re.fullmatch(r'attempt-[0-9a-f]{32}',receipt['attempt']),'sample receipt identity')
     attempt=base/receipt['attempt']
     require(storage.sha(attempt/'responses.json')==receipt['response_sha256'],'sample response hash')
+    request=storage.read(attempt/'request.json')
+    require(storage.digest(request)==key and request['deterministic'] is True and
+            identity['runner_sha256'] in request['identity_files'].values(),
+            'sample request or binary identity mismatch')
+    require(set(request['inputs'])=={'native_periodic_sample.py','native-request.json'},
+            'sample staged inputs incomplete')
+    for name,item in request['inputs'].items():
+        require(storage.sha(attempt/name)==sha_string(item['sha256']),'sample staged input changed')
+    require(storage.sha(attempt/'native-request.json')==view['source']['request_sha256'],
+            'sample configuration differs from approved native fit')
+    original=gp.read(attempt/'native-request.json')
+    for param in original['parameters']:
+        param['initial']=request['parameters'][param['name']]
+    require(original==gp.read(attempt/'sample-request.json'),'sample point request mismatch')
     values=storage.read(attempt/'responses.json')['responses']
     raw=gp.read(attempt/'sample-report.json')
     require(raw['status']=='sampled_training' and raw['training_model_callbacks']==1 and

@@ -67,7 +67,7 @@ def rank_columns(columns):
     return len(pivots), pivots
 
 
-def audit(problem_path, root):
+def audit(problem_path, root, *, archived_specs=None):
     problem_path, root = Path(problem_path).resolve(), Path(root).resolve()
     config, report = read(problem_path), read(root/'inverse_report.json')
     check(config['schema']==report['schema']==1, 'schema mismatch')
@@ -77,8 +77,15 @@ def audit(problem_path, root):
     check(report['initial']==initial and all(p['lower']<=v<=p['upper'] for p,v in zip(ps,x)), 'parameter bounds')
     identity=report['identity'];check(identity==read(root/'problem_identity.json') and identity['problem_sha256']==sha(problem_path),'problem identity mismatch')
     experiments={}
+    if archived_specs is not None:
+        check(isinstance(archived_specs,dict) and
+              set(archived_specs)=={e['name'] for e in config['experiments']},
+              'archived spec layout mismatch')
     for e in config['experiments']:
-        path=(problem_path.parent/e['spec']).resolve();spec=read(path)
+        # Keep the original problem bytes and recorded request identities.
+        # Only resolve the supplied archived spec files at their new paths.
+        path=(problem_path.parent/e['spec']).resolve() if archived_specs is None else Path(archived_specs[e['name']]).resolve(strict=True)
+        spec=read(path)
         check(e['name'] not in experiments and identity['specs'][e['name']]==sha(path) and spec['parameters']==names,'spec identity mismatch')
         observed=numeric(e['observed'],len(spec['responses']));sigma=numeric(e['sigma'],len(observed))
         check(all(v>0 for v in sigma),'observation scales')
@@ -89,6 +96,8 @@ def audit(problem_path, root):
     lookup={}; unique=set(); calls=0
     for rec in records:
         name=rec['experiment']; e,spec=experiments[name]; key=rec['key']; point=numeric(rec['parameters'],n)
+        allowed=('optimization','initial_audit','final_audit','sensitivity_minus','sensitivity_plus') if e['role']=='train' else ('initial_holdout','final_holdout')
+        check(rec['purpose'] in allowed,'training/holdout receipt purpose mismatch')
         check(re.fullmatch(r'[0-9a-f]{64}',key) and type(rec['cache_hit']) is bool,'invalid receipt identity')
         folder=root/'evaluations'/key;receipt=read(folder/'success.json');attempt=receipt['attempt']
         check(receipt['status']=='success' and receipt['key']==key and re.fullmatch(r'attempt-[0-9a-f]{32}',attempt),'unsuccessful solver receipt')
