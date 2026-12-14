@@ -1,5 +1,32 @@
 # EONOpt
 
-C++ framework for scientific model sensitivity, uncertainty quantification, calibration and optimization.
+C++17 scientific parameter sensitivity, UQ, calibration and optimization framework.
 
-Development and validation are performed on feature branches before integration. No project license has yet been selected.
+## Build
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --parallel 2
+    ctest --test-dir build --output-on-failure
+    ./build/eonopt_windkessel
+
+Core has no mandatory numerical dependencies. Python 3.10+ is optional for external process orchestration and file-protocol tests.
+
+Native features: bounded linear/log parameters, LHS and Monte Carlo hybrid design, Jansen Sobol, Morris, local Jacobian, weighted residuals, pattern search, uncertainty moments/quantiles, quadratic surrogate, Pareto filtering, forward dual numbers, tangent/adjoint and Taylor tests.
+
+Optional CMake switches: EONOPT_WITH_NLOPT, EONOPT_WITH_CERES, EONOPT_WITH_OPENTURNS, EONOPT_WITH_IPOPT, EONOPT_WITH_PAGMO, EONOPT_WITH_PETSC. Enable only installed backends. Native C++ applications link EONOpt::eonopt. eonopt_cli exports physical sampling points and imports ordered responses. External scripts implement SHA-256 run identity, verified cache, batch workers, Dakota value-only protocol, Slurm array generation and EON solver adapters.
+
+See [execution contracts](docs/execution.md) and [acceptance ledger](docs/roadmap.md). Source existence does not imply third-party or physical-solver validation. The project does not yet have an owner-selected license.
+
+Keep large solver results on the compute server. Reuse previously accepted solver benchmarks when inputs, code and environment are unchanged.
+
+## Advanced modules (EOPT-16–25)
+
+- `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.
+- `petsc_sensitivity.hpp`: matrix-free distributed directional tangent and transpose adjoint operators.
+- `checkpoint.hpp`: deterministic segment checkpoint/recompute discrete adjoint.
+- `parallel_pareto.hpp`: asynchronous local thread islands with independent model instances.
+- Optional `EONOPT_WITH_SACADO`, `EONOPT_WITH_SUNDIALS` (SUNDIALS 6.x CVODES forward sensitivities).
+- `tools/slurm_campaign.py`: durable scheduler submission/status/retry ledger. Unknown outcomes block duplicate submission; do not automatically steal locks.
+- `tools/dakota_smoke.py` and `tools/fsi_inverse.py`: actual executable integration benchmarks.
+
+See the [acceptance ledger](docs/roadmap.md) for explicit limitations. Real Slurm access and production-scale coupled FSI adjoint verification require an appropriate compute environment.

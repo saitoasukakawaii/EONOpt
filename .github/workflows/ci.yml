@@ -1,0 +1,517 @@
+name: EONOpt verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 2
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install and relocate the Python inverse workbench
+        run: |
+          cmake --install build --config Release --prefix install
+          python tests/test_installed_workbench.py install/share/eonopt/tools
+  optional-backends:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: NLOPT
+            packages: libnlopt-dev
+          - name: CERES
+            packages: libceres-dev
+          - name: OPENTURNS
+            packages: libopenturns-dev
+          - name: IPOPT
+            packages: coinor-libipopt-dev libblas-dev liblapack-dev pkg-config
+          - name: PAGMO
+            packages: libpagmo-dev
+          - name: SACADO
+            packages: libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libopenmpi-dev
+          - name: SUNDIALS
+            packages: libsundials-dev
+          - name: PETSC
+            packages: libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tools/ci_ubuntu_apt.sh ${{ matrix.packages }}
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEONOPT_WITH_${{ matrix.name }}=ON
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+  integration:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: cardio
+            repo: saitoasukakawaii/EONCardio0D
+            sha: 3329fa094dbba0f915df2b59367bf9c9a48dc289
+          - kind: mesh
+            repo: saitoasukakawaii/EONMesh
+            sha: 776b7be71d05ee36279392ed526c6c0835c68453
+          - kind: sim
+            repo: saitoasukakawaii/EONSim-new
+            sha: 9b871e446e9a9c592b371c6e89871a089b44dcd4
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
+          path: upstream
+          persist-credentials: false
+      - if: matrix.kind == 'cardio'
+        run: |
+          bash tools/ci_ubuntu_apt.sh libyaml-cpp-dev libjsoncpp-dev
+          cmake -S upstream -B upstream/build -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build upstream/build --target eon-cardio0d --parallel 2
+          python tools/integration_smoke.py cardio upstream upstream/build/eon-cardio0d ${{ matrix.sha }} --root runs
+      - if: matrix.kind == 'mesh'
+        run: |
+          python -m pip install ./upstream
+          python tools/integration_smoke.py mesh upstream "$(command -v eonmesh)" ${{ matrix.sha }} --root runs
+      - if: matrix.kind == 'sim'
+        run: |
+          # Restore the same PETSc 3.23.7 environment used by the pinned
+          # upstream CI; Ubuntu's PETSc lacks APIs used by this revision.
+          bash upstream/scripts/cloud/restore.sh 3.23.7
+          state="$PWD/upstream/.cloud"
+          export MAMBA_ROOT_PREFIX="$state/mamba"
+          eval "$("$state/micromamba" shell hook -s bash)"
+          micromamba activate "$state/petsc-3.23.7"
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib" LIBRARY_PATH="$CONDA_PREFIX/lib"
+          export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig" PETSC_DIR="$CONDA_PREFIX"
+          export CC="$CONDA_PREFIX/bin/gcc" CXX="$CONDA_PREFIX/bin/g++"
+          unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH CMAKE_PREFIX_PATH PETSC_ARCH
+          unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+          export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+          export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp
+          export OMPI_MCA_rmaps_base_oversubscribe=1
+          export PRTE_MCA_rmaps_default_mapping_policy=:oversubscribe
+          (
+            cd upstream
+            cmake --preset release -B build -DBUILD_TESTING=OFF \
+              -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
+              -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
+            cmake --build build --target eonsim --parallel 2
+          )
+          python3 tools/integration_smoke.py sim upstream upstream/build/eonsim ${{ matrix.sha }} --root runs
+          # New inverse configuration; the previous accepted single-parameter case is retained in its CI evidence.
+          python3 tools/fsi_inverse_multi.py upstream upstream/build/eonsim ${{ matrix.sha }} --root runs/fsi-multi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ matrix.kind }}-receipts
+          path: |
+            runs/**/receipt.json
+            runs/**/request.json
+            runs/**/stdout.log
+            runs/**/stderr.log
+            runs/**/solver_stdout.log
+            runs/**/responses.json
+            runs/**/inverse_report.json
+            runs/**/progress.json
+          if-no-files-found: warn
+
+  dakota-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run official Dakota 6.22.0 RHEL8 CLI in compatible container
+        run: |
+          mkdir -p dakota-install dakota-evidence
+          curl --fail --location --retry 3 --max-time 300 https://github.com/snl-dakota/dakota/releases/download/v6.22.0/dakota-6.22.0-public-rhel8.Linux.x86_64-cli.tar.gz -o dakota.tar.gz
+          printf "%s  %s\n" 50dc2e4b5d034a3554174f3124d2a53c46b6fbf018a78113110035250002854e dakota.tar.gz | sha256sum --check
+          sha256sum dakota.tar.gz | tee dakota-evidence/archive.sha256
+          tar xzf dakota.tar.gz -C dakota-install
+          exe=$(find dakota-install -type f -path '*/bin/dakota' -print -quit)
+          test -n "$exe"
+          docker run --rm -v "$PWD:/work" -w /work rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732 bash -ec '
+            dnf -y install epel-release dnf-plugins-core
+            dnf config-manager --set-enabled powertools
+            dnf -y --setopt=install_weak_deps=False install python3.11 libgfortran libgomp libnsl hdf5 blas lapack gsl libnl3
+            exe="$1"
+            export LD_LIBRARY_PATH="/work/$(dirname "$exe")/../lib"
+            ldd "$exe" | tee dakota-evidence/ldd.log
+            if grep -q "not found" dakota-evidence/ldd.log; then exit 1; fi
+            python3.11 tools/dakota_smoke.py "$exe" --root dakota-evidence/run
+          ' bash "$exe"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dakota-runtime-evidence
+          path: |
+            dakota-evidence/archive.sha256
+            dakota-evidence/ldd.log
+            dakota-evidence/run/dakota.log
+            dakota-evidence/run/table.dat
+            dakota-evidence/run/report.json
+            dakota-evidence/run/runs/**/receipt.json
+          if-no-files-found: warn
+
+  slurm-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable single-node Slurm with accounting
+        run: bash tools/ci_slurm_setup.sh
+      - name: Actual scheduler failure/retry
+        run: python3 tools/slurm_smoke.py --root slurm-evidence
+      - name: Actual srun task placement on the disposable node
+        run: |
+          mkdir -p slurm-evidence/rank-probe
+          timeout 180 srun --partition=ci --nodes=1 --ntasks=2 --ntasks-per-node=2 --cpus-per-task=1 --time=00:02:00 --kill-on-bad-exit=1 python3 tools/slurm_rank_probe.py record slurm-evidence/rank-probe
+          python3 tools/slurm_rank_probe.py verify slurm-evidence/rank-probe --nodes 1 --tasks-per-node 2 --cpus-per-task 1
+      - if: always()
+        name: Collect scheduler diagnostics (no configuration secrets)
+        run: |
+          mkdir -p slurm-evidence
+          for x in ctld.log slurmd.log dbd.log; do
+            sudo test ! -f "/var/log/slurm/$x" || sudo cp "/var/log/slurm/$x" "slurm-evidence/$x"
+          done
+          sudo chown -R "$(id -u):$(id -g)" slurm-evidence
+          sinfo -N -l > slurm-evidence/sinfo.txt 2>&1 || true
+          sacct -X -o JobID,State,ExitCode > slurm-evidence/sacct.txt 2>&1 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slurm-runtime-evidence
+          path: |
+            slurm-evidence/report.json
+            slurm-evidence/rank-probe/*.json
+            slurm-evidence/campaign/manifest.json
+            slurm-evidence/campaign/rows/*.json
+            slurm-evidence/campaign/runs/**/receipt.json
+            slurm-evidence/*.log
+            slurm-evidence/*.txt
+          if-no-files-found: warn
+      - if: always()
+        run: |
+          sudo systemctl stop slurmd slurmctld slurmdbd || true
+          docker rm -f eonopt-ci-db || true
+  combined-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash tools/ci_ubuntu_apt.sh libnlopt-dev libceres-dev libopenturns-dev coinor-libipopt-dev libblas-dev liblapack-dev libpagmo-dev libtrilinos-sacado-dev libtrilinos-kokkos-dev libtrilinos-teuchos-dev libsundials-dev libpetsc-real-dev libopenmpi-dev openmpi-bin pkg-config
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DEONOPT_WITH_NLOPT=ON -DEONOPT_WITH_CERES=ON -DEONOPT_WITH_OPENTURNS=ON \
+            -DEONOPT_WITH_IPOPT=ON -DEONOPT_WITH_PAGMO=ON -DEONOPT_WITH_PETSC=ON \
+            -DEONOPT_WITH_SACADO=ON -DEONOPT_WITH_SUNDIALS=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$PWD/install"
+          cmake -S tests/consumer -B consumer-build -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build consumer-build --parallel 2
+          ctest --test-dir consumer-build --output-on-failure
+          # Verify actual process dependencies, not just target definitions.
+          ldd consumer-build/consumer_petsc | tee petsc-consumer-ldd.txt
+          if grep -Ei 'lib(ipopt|mumps[^ ]*_seq|mpiseq)' petsc-consumer-ldd.txt; then
+            echo "MPI consumer linked sequential Ipopt/MUMPS"; exit 1
+          fi
+          ldd consumer-build/consumer_ipopt | tee ipopt-consumer-ldd.txt
+          if grep -Ei 'lib(petsc|mpi\.so|mpi_cxx)' ipopt-consumer-ldd.txt; then
+            echo "Serial Ipopt consumer linked MPI/PETSc"; exit 1
+          fi
+          if cmake -S tests/consumer -B incompatible-build -DCMAKE_PREFIX_PATH="$PWD/install" -DEONOPT_TEST_BAD_ABI=ON > incompatible.log 2>&1; then
+            cat incompatible.log; echo "Incompatible process ABI was accepted"; exit 1
+          fi
+          cat incompatible.log
+          grep -q 'EONOPT_PROCESS_ABI' incompatible.log
+
+  eonsim-kernel-derivatives:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONSim-new
+          ref: 833b28a9d1e9d645daf48e1ca0cb4c7125bed979
+          path: upstream
+          persist-credentials: false
+      - name: Build narrow EONSim kernel consumer in pinned runtime
+        run: |
+          bash upstream/scripts/cloud/restore.sh 3.23.7
+          state="$PWD/upstream/.cloud"
+          export MAMBA_ROOT_PREFIX="$state/mamba"
+          eval "$("$state/micromamba" shell hook -s bash)"
+          micromamba activate "$state/petsc-3.23.7"
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib" LIBRARY_PATH="$CONDA_PREFIX/lib"
+          export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig" PETSC_DIR="$CONDA_PREFIX"
+          export CC="$CONDA_PREFIX/bin/gcc" CXX="$CONDA_PREFIX/bin/g++"
+          unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH CMAKE_PREFIX_PATH PETSC_ARCH CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+          export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+          export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp
+          cmake -S integrations/eonsim -B kernel-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEONSIM_SOURCE="$PWD/upstream" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
+            -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
+            -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
+          cmake --build kernel-build --target eonopt_eonsim_kernel_test --parallel 2
+          ctest --test-dir kernel-build --output-on-failure
+          # Actual new matching-domain FSI mesh, not a replay of the accepted inverse.
+          cmake --build kernel-build --target eonsim --parallel 2
+          python3 tools/fsi_scaled.py upstream kernel-build/eonsim/eonsim 833b28a9d1e9d645daf48e1ca0cb4c7125bed979 --root scaled-fsi --resolution 6 --ranks 2
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eonsim-refined-fsi-evidence
+          path: |
+            scaled-fsi/inverse_report.json
+            scaled-fsi/progress.json
+            scaled-fsi/prepare.log
+            scaled-fsi/fixture/partition_receipt.json
+            scaled-fsi/runs/**/receipt.json
+            scaled-fsi/runs/**/request.json
+            scaled-fsi/runs/**/solver_stdout.log
+            scaled-fsi/runs/**/stderr.log
+          if-no-files-found: warn
+
+  eonsim-global-stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONSim-new
+          ref: 3da50a325dc53c61726163151743464ac3741856
+          path: stage-upstream
+          persist-credentials: false
+      - name: Actual projected FSI stage tangent and adjoint
+        run: |
+          bash stage-upstream/scripts/cloud/restore.sh 3.23.7
+          state="$PWD/stage-upstream/.cloud"
+          export MAMBA_ROOT_PREFIX="$state/mamba"
+          eval "$("$state/micromamba" shell hook -s bash)"
+          micromamba activate "$state/petsc-3.23.7"
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib" LIBRARY_PATH="$CONDA_PREFIX/lib"
+          export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig" PETSC_DIR="$CONDA_PREFIX"
+          export CC="$CONDA_PREFIX/bin/gcc" CXX="$CONDA_PREFIX/bin/g++"
+          unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH CMAKE_PREFIX_PATH PETSC_ARCH CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+          export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+          export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp
+          export OMPI_MCA_rmaps_base_oversubscribe=1
+          export PRTE_MCA_rmaps_default_mapping_policy=:oversubscribe
+          cmake -S integrations/eonsim_stage -B stage-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEONSIM_SOURCE="$PWD/stage-upstream" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
+            -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
+            -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS
+          cmake --build stage-build --target eonopt_fsi_stage eonopt_fsi_history eonopt_fsi_actions eonopt_fsi_action_inverse eonopt_fsi_young_groups eonopt_fsi_physical_pc eonopt_fsi_owned_young eonopt_fsi_owned_history --parallel 2
+          ctest --test-dir stage-build -V --output-on-failure
+          python3 tools/owned_field_benchmark_report.py stage-build/Testing/Temporary/LastTest.log stage-build/owned-field-report.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsi-global-stage-evidence
+          path: |
+            stage-build/Testing/Temporary/LastTest.log
+            stage-build/owned-field-report.json
+          if-no-files-found: warn
+
+  cardio-native-inverse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio0D
+          ref: 6a51251bdda11715cf088599f8a9e49599390d92
+          path: inverse-cardio0d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio1D
+          ref: ce75ed84eacad0c748fb12b10b956e4a4418c84e
+          path: inverse-cardio1d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardioCoupling
+          ref: 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
+          path: inverse-coupling
+          persist-credentials: false
+      - run: |
+          bash tools/ci_ubuntu_apt.sh gfortran pkg-config libeigen3-dev libyaml-cpp-dev libfftw3-dev libjsoncpp-dev
+          test "$(git -C inverse-cardio0d rev-parse HEAD)" = 6a51251bdda11715cf088599f8a9e49599390d92
+          test "$(git -C inverse-cardio1d rev-parse HEAD)" = ce75ed84eacad0c748fb12b10b956e4a4418c84e
+          test "$(git -C inverse-coupling rev-parse HEAD)" = 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
+          cmake -S integrations/cardio_inverse -B native-cardio-build -DCMAKE_BUILD_TYPE=Release \
+            -DEON_CARDIO0D_SOURCE_DIR="$PWD/inverse-cardio0d" \
+            -DEON_CARDIO1D_SOURCE_DIR="$PWD/inverse-cardio1d" \
+            -DEON_COUPLING_SOURCE_DIR="$PWD/inverse-coupling"
+          cmake --build native-cardio-build --target eonopt_native_cardio --parallel 2
+          ctest --test-dir native-cardio-build -V --output-on-failure
+          python3 tools/cardio_inverse_report.py native-cardio-build native-cardio-build/report.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cardio-inverse-evidence
+          path: |
+            native-cardio-build/*.csv
+            native-cardio-build/report.json
+            native-cardio-build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  cross-repository-acceptance:
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [core, optional-backends, integration, dakota-runtime, slurm-runtime, combined-install, eonsim-kernel-derivatives, eonsim-global-stage, cardio-native-inverse, native-multiscale-inverse]
+    steps:
+      - name: Require every dependency on this workflow head
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          status = {k: v["result"] for k, v in json.loads(os.environ["RESULTS"]).items()}
+          expected = {"core", "optional-backends", "integration", "dakota-runtime", "slurm-runtime", "combined-install", "eonsim-kernel-derivatives", "eonsim-global-stage", "cardio-native-inverse", "native-multiscale-inverse"}
+          accepted = set(status) == expected and all(v == "success" for v in status.values())
+          report = {"source_sha": os.environ["SOURCE_SHA"], "workflow_run": os.environ["RUN_ID"],
+                    "results": status, "accepted": accepted,
+                    "scope": "pinned synthetic partitioned three-domain inverse and reduced interface adjoint with replay FD partials; independent native material-adjoint tests; no full-field coupled adjoint or production qualification"}
+          Path("cross-repository-acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report, indent=2))
+          if not accepted:
+              raise SystemExit("current-head cross-repository gate incomplete")
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-repository-acceptance
+          path: cross-repository-acceptance.json
+          if-no-files-found: warn
+
+  native-multiscale-inverse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardioCoupling
+          ref: 0a01e1a7c8cad56e9360a4c028d95939e3bd432e
+          path: joint-coupling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONSim-new
+          ref: 04eaf9c7c67f3779a50cffded95d22808c7bb5ac
+          path: joint-eonsim
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio0D
+          ref: 01d285332ca03dda19558f3aeb7b230e3ce13f57
+          path: joint-cardio0d
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: saitoasukakawaii/EONCardio1D
+          ref: 2515d1f1d9487499c12ac8f14ae8bebbd9868ba6
+          path: joint-cardio1d
+          persist-credentials: false
+      - run: |
+          git -C joint-eonsim apply --check "$PWD/joint-coupling/patches/eonsim-external-window-04eaf9c7.patch"
+          git -C joint-eonsim apply "$PWD/joint-coupling/patches/eonsim-external-window-04eaf9c7.patch"
+          git -C joint-cardio1d apply --check "$PWD/joint-coupling/patches/cardio1d-state-2515d1f1.patch"
+          git -C joint-cardio1d apply "$PWD/joint-coupling/patches/cardio1d-state-2515d1f1.patch"
+          bash tools/ci_ubuntu_apt.sh gfortran libeigen3-dev
+          bash joint-eonsim/scripts/cloud/restore.sh 3.23.7
+      - name: Native three-domain inverse with locked process ABI
+        run: |
+          state="$PWD/joint-eonsim/.cloud"
+          export MAMBA_ROOT_PREFIX="$state/mamba"
+          eval "$("$state/micromamba" shell hook -s bash)"
+          micromamba activate "$state/petsc-3.23.7"
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib" LIBRARY_PATH="$CONDA_PREFIX/lib"
+          export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig" PETSC_DIR="$CONDA_PREFIX"
+          export CC="$CONDA_PREFIX/bin/gcc" CXX="$CONDA_PREFIX/bin/g++" FC=/usr/bin/gfortran
+          unset PETSC_ARCH CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH CMAKE_PREFIX_PATH CFLAGS CXXFLAGS CPPFLAGS FFLAGS LDFLAGS PYTHONOPTIMIZE
+          export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+          export OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp OMPI_MCA_rmaps_base_oversubscribe=1
+          export PRTE_MCA_rmaps_default_mapping_policy=:oversubscribe
+          test "$(pkg-config --modversion PETSc)" = 3.23.7
+          cmake -S integrations/multiscale_inverse -B joint-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DMPIEXEC_EXECUTABLE="$CONDA_PREFIX/bin/mpiexec" \
+            -DEON_COUPLING_SOURCE_DIR="$PWD/joint-coupling" \
+            -DEON_COUPLING_EONSIM_SOURCE_DIR="$PWD/joint-eonsim" \
+            -DEON_CARDIO0D_SOURCE_DIR="$PWD/joint-cardio0d" -DEON_CARDIO0D_NUMERIC_ONLY=ON \
+            -DEON_CARDIO1D_SOURCE_DIR="$PWD/joint-cardio1d" \
+            -DEON_MULTISCALE_RUNTIME_ROOT="$CONDA_PREFIX" -DEON_COUPLING_PETSC=ON \
+            -DEONCARDIO1D_EIGEN_INCLUDE_DIR=/usr/include/eigen3 -DEONCARDIO1D_ALLOW_FETCH_DEPS=OFF \
+            -DHREATS_NATIVE=OFF -DHREATS_STRICT_FP=ON -DUSE_OpenMP=OFF -DUSE_TRANSPORT=OFF -DUSE_ADIOS2=OFF \
+            -DEONSIM_VERIFY_LOCKED_RUNTIME=ON -DEONSIM_BLAS_LAPACK_PROVIDER=OPENBLAS \
+            -DEONSIM_ENABLE_OPENMP=OFF -DEONSIM_ENABLE_ELEMENT_SIMD=OFF
+          cmake --build joint-build --target eonopt_multiscale_forward --parallel 2
+          ldd joint-build/eonopt_multiscale_forward | tee joint-build/runtime-linkage.txt
+          python3 - "$CONDA_PREFIX" joint-build/runtime-linkage.txt <<'PY'
+          import pathlib, re, sys
+          root=pathlib.Path(sys.argv[1]).resolve()
+          text=pathlib.Path(sys.argv[2]).read_text()
+          matches=re.findall(r"^\s*libgfortran\.so\.5\s+=>\s+(\S+)",text,re.M)
+          if len(matches)!=1 or not pathlib.Path(matches[0]).resolve().is_relative_to(root/"lib") or "not found" in text:
+              raise SystemExit("invalid locked native process linkage")
+          PY
+          python3 joint-eonsim/cases/fsi/generate_domains.py --output joint-build/case
+          python3 joint-coupling/tools/generate_fsi_multiport.py joint-build/case joint-build/case-multi
+          python3 tools/native_multiscale_inverse.py joint-build/case-multi/case.yaml joint-build/eonopt_multiscale_forward "$CONDA_PREFIX/bin/mpiexec" joint-coupling --root joint-build/evidence
+          python3 tools/audit_inverse.py joint-build/evidence/problem.json joint-build/evidence/inverse joint-build/evidence/independent_audit.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("joint-build/evidence")
+          audit=json.loads((root/"independent_audit.json").read_text())
+          report=json.loads((root/"inverse/inverse_report.json").read_text())
+          tol=json.loads((root/"problem.json").read_text())["options"]["gradient_tolerance"]
+          if audit["data_rank"]!=audit["parameter_count"]:
+              raise SystemExit("native joint data Jacobian rank deficient")
+          if report["calibration"]["reason"]!="converged" or audit["projected_gradient"]>tol+1e-12:
+              raise SystemExit("parameter recovery is not a strict independent stationarity pass")
+          PY
+          python3 tools/native_interface_adjoint.py joint-build/evidence
+          python3 tools/native_interface_optimizer.py joint-build/evidence
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-multiscale-inverse-evidence
+          path: |
+            joint-build/runtime-linkage.txt
+            joint-build/evidence/*.json
+            joint-build/evidence/inverse/*.json
+            joint-build/evidence/inverse/*.html
+            joint-build/evidence/interface-optimizer/*.json
+            joint-build/evidence/**/request.json
+            joint-build/evidence/**/receipt.json
+            joint-build/evidence/**/success.json
+            joint-build/evidence/**/responses.json
+          if-no-files-found: warn
