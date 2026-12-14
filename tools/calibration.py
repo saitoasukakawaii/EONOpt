@@ -147,3 +147,131 @@ def information_2d(columns):
     smallest=det/largest if largest>0 else 0.
     return {"eigenvalues":[largest,smallest],"rank":int(largest>0)+int(smallest>1e-9*largest),
             "condition":largest/smallest if smallest>0 else None}
+
+
+def calibrate_pattern(residual, initial, lower, upper, *, budget=150, step=.01,
+                      tolerance=1e-7, max_iterations=30, min_unit_step=None):
+    """Bounded coordinate pattern search; same residual contract as calibrate.
+
+    Termination by normalized mesh size is not a stationarity certificate.
+    """
+    n=len(initial)
+    if not n or len(lower)!=n or len(upper)!=n or type(budget) is not int or budget<1 or type(max_iterations) is not int or max_iterations<1 or not 0<tolerance<1:
+        raise ValueError("invalid pattern setup")
+    if any(not all(math.isfinite(v) for v in (x,l,u)) or not l<u or not l<=x<=u or not math.isfinite(u-l) for x,l,u in zip(initial,lower,upper)):
+        raise ValueError("invalid physical bounds")
+    widths=[u-l for l,u in zip(lower,upper)]
+    x=[(v-l)/w for v,l,w in zip(initial,lower,widths)]
+    def physical(q):return [min(u,max(l,l+t*w)) for l,u,t,w in zip(lower,upper,q,widths)]
+    calls=0;dimension=None
+    def evaluate(q):
+        nonlocal calls,dimension
+        calls+=1;y=list(residual(physical(q)))
+        if dimension is None:dimension=len(y)
+        if not y or len(y)!=dimension or not all(math.isfinite(v) for v in y):raise ValueError("invalid residual")
+        cost=.5*dot(y,y)
+        if not math.isfinite(cost):raise ValueError("nonfinite objective")
+        return y,cost
+    y,cost=evaluate(x);mesh=.25;trace=[];reason="iteration_limit"
+    for i in range(max_iterations):
+        if mesh<=tolerance:reason="step_tolerance";break
+        best,besty,bestcost=x,y,cost
+        exhausted=False
+        for j in range(n):
+            for sign in (-1.,1.):
+                q=x[:];q[j]=min(1.,max(0.,q[j]+sign*mesh))
+                if physical(q)==physical(x):continue
+                if calls>=budget:exhausted=True;break
+                yy,cc=evaluate(q)
+                if cc<bestcost:best,besty,bestcost=q,yy,cc
+            if exhausted:break
+        if bestcost<cost:
+            x,y,cost=best,besty,bestcost
+            trace.append({"iteration":i+1,"objective":cost,"parameters":physical(x),"mesh":mesh})
+        else:mesh*=.5
+        if exhausted:reason="evaluation_limit";break
+    return {"parameters":physical(x),"objective":cost,"residual":y,"evaluations":calls,
+            "reason":reason,"trace":trace,"final_mesh":mesh}
+
+
+def small_column_svd(columns, relative=1e-8):
+    """Scaled one-sided Jacobi SVD for <=8 real columns, without normal equations."""
+    n=len(columns)
+    if not 1<=n<=8 or not columns[0] or any(len(c)!=len(columns[0]) or not all(math.isfinite(x) for x in c) for c in columns):
+        raise ValueError("invalid small Jacobian")
+    norms=[math.hypot(*c) for c in columns];scale=max(norms)
+    if not math.isfinite(scale):raise ValueError("Jacobian norm overflow")
+    v=[[float(i==j) for i in range(n)] for j in range(n)]
+    if scale==0:return [0.]*n,v,0
+    a=[[x/scale for x in c] for c in columns]
+    for sweep in range(80):
+        rotated=False
+        for i in range(n):
+            for j in range(i+1,n):
+                x,y=a[i],a[j];alpha=dot(x,x);beta=dot(y,y);gamma=dot(x,y)
+                if alpha==0 or beta==0 or abs(gamma)<=1e-14*math.sqrt(alpha)*math.sqrt(beta):continue
+                tau=(beta-alpha)/(2*gamma)
+                t=math.copysign(1.,tau)/(abs(tau)+math.hypot(1.,tau))
+                c=1/math.hypot(1.,t);s=t*c
+                a[i]=[c*u-s*w for u,w in zip(x,y)];a[j]=[s*u+c*w for u,w in zip(x,y)]
+                x,y=v[i],v[j]
+                v[i]=[c*u-s*w for u,w in zip(x,y)];v[j]=[s*u+c*w for u,w in zip(x,y)]
+                rotated=True
+        if not rotated:break
+    sigma=[math.hypot(*c) for c in a]
+    order=sorted(range(n),key=lambda j:sigma[j],reverse=True)
+    largest=sigma[order[0]]
+    rank=sum(sigma[j]>relative*largest for j in order)
+    # Only significant columns must satisfy the orthogonality audit.
+    for i in order[:rank]:
+        for j in order[:rank]:
+            if i!=j and abs(dot(a[i],a[j]))>1e-10*sigma[i]*sigma[j]:
+                raise ArithmeticError("Jacobi SVD orthogonality audit")
+    singular=[sigma[j]*scale for j in order]
+    if not all(math.isfinite(x) for x in singular):raise ArithmeticError("singular value overflow")
+    return singular,[v[j] for j in order],rank
+
+
+def inverse_diagnostics(weighted_unit_columns, widths, prior_sd, relative=1e-8):
+    """Data Fisher/SVD in unit coordinates; optional local Gaussian posterior.
+
+    Data columns are already divided by known measurement sigma. Widths map
+    normalized to physical coordinates. No residual variance is estimated.
+    """
+    n=len(widths)
+    if not 1<=n<=8 or len(weighted_unit_columns)!=n or len(prior_sd)!=n or not all(math.isfinite(w) and w>0 for w in widths):
+        raise ValueError("invalid diagnostics dimensions")
+    if any(s is not None and (not math.isfinite(s) or s<=0) for s in prior_sd):raise ValueError("invalid prior standard deviation")
+    cols=[list(c) for c in weighted_unit_columns]
+    singular,_,rank=small_column_svd(cols,relative)
+    fisher=[[dot(a,b) for b in cols] for a in cols]
+    if not all(math.isfinite(x) for row in fisher for x in row):raise ArithmeticError("Fisher overflow")
+    result={"data_rank":rank,"dimension":n,"relative_threshold":relative,"singular_values":singular,
+            "condition_jacobian":singular[0]/singular[-1] if rank==n else None,
+            "fisher_unit":fisher,"coordinate_system":"parameter interval normalized; measurement sigma weighted",
+            "posterior":None}
+    prior=[0. if s is None else w/s for w,s in zip(widths,prior_sd)]
+    if not all(math.isfinite(x) for x in prior):raise ArithmeticError("prior precision overflow")
+    augmented=[c+[prior[i] if i==j else 0. for j in range(n)] for i,c in enumerate(cols)]
+    sv,vec,aug_rank=small_column_svd(augmented,relative)
+    result["augmented_rank"]=aug_rank
+    if aug_rank!=n:
+        result["posterior_status"]="rank_deficient";return result
+    precision=[[dot(a,b) for b in augmented] for a in augmented]
+    # Form covariance from singular vectors, not the inverse of J^T J.
+    inv=[1/s for s in sv]
+    covariance=[[math.fsum((v[i]*r)*(v[j]*r) for v,r in zip(vec,inv)) for j in range(n)] for i in range(n)]
+    if not all(math.isfinite(x) for row in precision+covariance for x in row):raise ArithmeticError("local covariance overflow")
+    error=max(abs(dot(precision[i],[covariance[k][j] for k in range(n)])-float(i==j)) for i in range(n) for j in range(n))
+    if error>1e-6 or any(covariance[i][i]<=0 for i in range(n)):
+        result["posterior_status"]="inverse_audit_failed";result["inverse_error"]=error;return result
+    physical=[[(covariance[i][j]*widths[i])*widths[j] for j in range(n)] for i in range(n)]
+    if not all(math.isfinite(x) for row in physical for x in row) or any(physical[i][i]<=0 for i in range(n)):
+        result["posterior_status"]="physical_covariance_unrepresentable";return result
+    sd=[math.sqrt(physical[i][i]) for i in range(n)]
+    correlation=[[max(-1.,min(1.,(physical[i][j]/sd[i])/sd[j])) for j in range(n)] for i in range(n)]
+    result["posterior_status"]="available"
+    result["posterior"]={"covariance_physical":physical,"standard_deviation":sd,"correlation":correlation,
+                         "inverse_error":error,"prior_sd":prior_sd,
+                         "scope":"local unconstrained Gaussian approximation with declared priors" if any(s is not None for s in prior_sd) else "local data-only Gaussian covariance; no prior"}
+    return result
