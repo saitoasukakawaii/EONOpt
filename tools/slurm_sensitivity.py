@@ -107,6 +107,55 @@ def dispatch(root, manifest, plan, retry_states=None,
                            query=query, execute=execute, retry_states=retry_states)
 
 
+def dispatch_plan(root, manifest, plan, m, current, indices, retry_states, limit):
+    require(type(limit) is int and limit > 0, 'positive task-attempt limit required')
+    frozen, spec, _, groups = load_binding(root, manifest, plan)
+    require(dr.canonical(frozen) == dr.canonical(m), 'campaign changed during preview')
+    spent = sum(len(entry['indices']) for entry in m['submissions'])
+    body = {
+        'schema': 'eonopt.slurm-dispatch-preview.v1',
+        'root': str(root), 'campaign_id': m['id'],
+        'campaign_sha256': dr.digest(dr.canonical(m)),
+        'collection_sha256': plan['collection_sha256'],
+        'action': 'submit' if retry_states is None else 'retry',
+        'retry_states': sorted(set(retry_states or [])),
+        'status': current,
+        'allocation': {'workers': m['workers'], 'ranks': m['ranks'],
+                       'threads': spec.get('threads', 1), 'walltime': m['walltime'],
+                       'resources': m.get('resources')},
+        'tasks': [dict(index=i, row_ids=groups[i]['row_ids']) for i in indices],
+        'budget': {'unit': 'array_task_attempts', 'used': spent,
+                   'requested': len(indices), 'limit': limit},
+        'eligible': bool(indices) and spent + len(indices) <= limit,
+    }
+    return dict(body, preview_sha256=dr.digest(dr.canonical(body)))
+
+
+def preview(root, manifest, plan, limit, retry_states=None, query=subprocess.check_output):
+    root = Path(root).resolve(strict=True)
+    with campaign.exclusive(root):
+        m, _, _, _ = load_binding(root, manifest, plan)
+        current = campaign.status(root, query)
+        indices = campaign.submission_indices(m, current, retry_states is not None, retry_states)
+        return dispatch_plan(root, manifest, plan, m, current, indices, retry_states, limit)
+
+
+def dispatch_approved(root, manifest, plan, limit, expected_sha256, retry_states=None,
+                      query=subprocess.check_output, execute=subprocess.check_output):
+    root = Path(root).resolve(strict=True)
+
+    load_binding(root, manifest, plan)
+
+    def check(m, current, indices):
+        # Use the controller's actual selection while its exclusive lock is held.
+        value = dispatch_plan(root, manifest, plan, m, current, indices, retry_states, limit)
+        require(value['preview_sha256'] == expected_sha256, 'stale dispatch preview')
+        require(value['eligible'], 'no eligible tasks or task-attempt budget exceeded')
+
+    return campaign.submit(root, retry=retry_states is not None, query=query, execute=execute,
+                           retry_states=retry_states, before_intent=check)
+
+
 def harvest(root, manifest, plan, folder):
     """Import independently verified receipts without consulting or launching Slurm."""
     root = Path(root).resolve(strict=True)
@@ -170,6 +219,11 @@ def main():
     commands.add_parser('status')
     retry = commands.add_parser('retry')
     retry.add_argument('--state', action='append', choices=sorted(campaign.TERMINAL), required=True)
+    approved = commands.add_parser('dispatch-approved')
+    approved.add_argument('--preview-sha256', required=True)
+    for cmd in (commands.add_parser('preview'), approved):
+        cmd.add_argument('--max-task-attempts', type=int, required=True)
+        cmd.add_argument('--state', action='append', choices=sorted(campaign.TERMINAL))
     collect = commands.add_parser('harvest')
     reconcile = commands.add_parser('reconcile')
     reconcile.add_argument('--intent', required=True)
@@ -209,6 +263,11 @@ def main():
                                 collection.read_shards(batches.shard_paths([], folder)),
                                 a.batch_size, a.batch_index, a.workers, a.ranks,
                                 a.walltime, resources)
+        elif a.command == 'preview':
+            result = preview(a.root, manifest, plan, a.max_task_attempts, a.state)
+        elif a.command == 'dispatch-approved':
+            result = dispatch_approved(a.root, manifest, plan, a.max_task_attempts,
+                                       a.preview_sha256, a.state)
         elif a.command == 'harvest':
             result = harvest(a.root, manifest, plan, a.shards_dir)
         elif a.command == 'status':

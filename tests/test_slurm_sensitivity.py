@@ -1,6 +1,7 @@
 import copy
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -108,6 +109,93 @@ class SlurmSensitivityTests(unittest.TestCase):
         self.assertEqual([r['values'] for r in table['rows']],
                          [[x-2*y, -3*x+4*y] for x, y in self.m['points']])
         self.assertEqual(len(list((self.root / 'runs').glob('*/attempt-*'))), 4)
+
+    def test_preview_cli(self):
+        self.initialize()
+        design, plan = self.path / 'design.json', self.path / 'plan.json'
+        dr.atomic_json(design, self.m)
+        dr.atomic_json(plan, self.p)
+        args = ['--root', str(self.root), '--manifest', str(design),
+                '--plan', str(plan), '--max-task-attempts', '4']
+        cli = [sys.executable, slurm.__file__]
+        value = slurm.preview(self.root, self.m, self.p, 4)
+        self.assertEqual(subprocess.check_output(cli + ['preview'] + args).strip(),
+                         dr.canonical(value))
+        result = subprocess.run(cli + ['dispatch-approved'] + args +
+                                ['--preview-sha256', value['preview_sha256']],
+                                capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b'budget exceeded', result.stderr)
+        self.assertEqual(campaign.load(self.root)[0]['submissions'], [])
+
+    def test_approved_dispatch_budget_and_scheduler_drift(self):
+        self.initialize()
+        args = (self.root, self.m, self.p)
+        path = self.root / 'manifest.json'
+        original = path.read_bytes()
+        calls = []
+        states = ['FAILED', 'RUNNING']
+
+        def query(*args, **kwargs):
+            return ''.join(f'321_{i}|{state}|1:0\n' for i, state in enumerate(states))
+
+        def execute(cmd, **kwargs):
+            self.assertTrue((self.root / 'controller.lock').is_dir())
+            calls.append(cmd)
+            return str(320 + len(calls))
+
+        def approve(limit, value, retry=None):
+            return slurm.dispatch_approved(*args, limit, value['preview_sha256'], retry,
+                                           query=query, execute=execute)
+
+        small = slurm.preview(*args, 4)
+        self.assertFalse(small['eligible'])
+        self.assertEqual(small['tasks'][0]['row_ids'], self.m['row_ids'][:2])
+        self.assertEqual(small['budget']['requested'], 5)
+        with self.assertRaisesRegex(ValueError, 'budget exceeded'):
+            approve(4, small)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            approve(6, small)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(calls, [])
+        initial = slurm.preview(*args, 6)
+        self.assertEqual(approve(6, initial)['indices'], list(range(5)))
+        retry = ['FAILED']
+        partial = slurm.preview(*args, 6, retry, query)
+        self.assertEqual(partial['budget']['used'], 5)
+        self.assertTrue(partial['eligible'])
+        after = path.read_bytes()
+        states.reverse()
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            approve(6, partial, retry)
+        self.assertEqual(path.read_bytes(), after)
+        refreshed = slurm.preview(*args, 6, retry, query)
+        self.assertEqual(approve(6, refreshed, retry)['indices'], [1])
+        self.assertIn('--array=1%2', calls[-1])
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            approve(6, refreshed, retry)
+        exhausted = slurm.preview(*args, 6, retry, query)
+        self.assertEqual(exhausted['budget']['used'], 6)
+        self.assertFalse(exhausted['eligible'])
+        self.assertEqual(len(calls), 2)
+
+    def test_preview_lock_receipt_and_ambiguous_submission(self):
+        self.initialize()
+        args = (self.root, self.m, self.p, 5)
+        with campaign.exclusive(self.root):
+            with self.assertRaisesRegex(RuntimeError, 'locked'):
+                slurm.preview(*args)
+        value = slurm.preview(*args)
+        campaign.worker(self.root, 0)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            slurm.dispatch_approved(*args, value['preview_sha256'],
+                                    execute=lambda *a, **k: self.fail('stale submission'))
+        current = slurm.preview(*args)
+        self.assertEqual(current['budget']['requested'], 4)
+        with self.assertRaisesRegex(RuntimeError, 'ambiguous'):
+            slurm.dispatch_approved(*args, current['preview_sha256'], execute=lambda *a, **k: '')
+        with self.assertRaisesRegex(RuntimeError, 'uncertain'):
+            slurm.preview(*args, ['FAILED'])
 
     def test_runtime_identity_and_tampered_receipt(self):
         self.initialize()

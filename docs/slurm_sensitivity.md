@@ -73,3 +73,28 @@ Tests cover manufactured real worker subprocesses and simulated scheduler
 responses, duplicate-point mapping, partial harvest, selective retry,
 runtime mismatch, tampered raw receipts and ambiguous submission.
 Actual target-cluster execution and performance are separate gates.
+
+## EOPT-162B1 — preview and approve an array submission
+
+For a new campaign, preview the initial selection without calling sbatch.
+
+    python tools/slurm_sensitivity.py preview --root campaign-0 --manifest design.json --plan plan.json --max-task-attempts 150
+
+Review the allocation, scheduler states, selected indices and native row IDs.
+If eligible, pass the reviewed preview_sha256 as TOKEN.
+
+    python tools/slurm_sensitivity.py dispatch-approved --root campaign-0 --manifest design.json --plan plan.json --max-task-attempts 150 --preview-sha256 TOKEN
+
+For a retry, add the same explicit terminal filters (for example
+`--state FAILED --state NODE_FAIL`) to both commands. Each array index
+costs one attempt per submission, even if it covers multiple native rows.
+The total includes prior submissions in this campaign. An unresolved
+intent blocks dispatch until reconciliation. The operator supplies the
+limit on each preview. It is not a cluster quota. Legacy submit/retry
+remain unguarded, so use only the approved path for a budgeted workflow.
+
+The controller checks the actual selection under its lock before recording
+an intent. A changed snapshot, empty selection or exceeded limit requires
+a fresh review. A preview digest checks freshness, not user identity.
+Slurm and workers can still change state after the snapshot. Keep the
+original controller for existing campaigns because its file hash is frozen.
