@@ -202,3 +202,56 @@ The eonopt.inverse-workbench.v1 payload includes the following fields.
   are excluded. Callback numbers indicate the first ordered match and
   include probes and cache hits in the count. The adapter does not replay
   acceptance decisions or independently certify iteration numbers.
+
+## EOPT-164 — bounded profile likelihood
+
+For an existing trusted schema-1 inverse problem, create a separate
+profile request. This example assumes parameters x and y in that order
+with both bounded by 0 and 2. The cutoff is an operator choice in
+delta chi-square units. The controller does not assign a confidence level.
+
+    {"schema":"eonopt.profile-request.v1",
+     "axes":{"x":[0.0,0.5,1.0,1.5,2.0]},
+     "starts":[[0.5,0.5],[1.5,1.5]],"cutoff":3.84,
+     "max_model_callbacks":10000}
+
+    python profile_likelihood.py preview --problem problem.json --request profile-request.json
+    python profile_likelihood.py run --problem problem.json --request profile-request.json --root profile-run --expected-plan-sha256 DIGEST
+    python profile_likelihood.py verify --root profile-run
+
+Before running, review the preview's task identity, grid, starts, cutoff
+and callback_upper_bound. Replace DIGEST with the returned plan_sha256.
+Only run can execute models. It requires a fresh directory and performs
+one bounded campaign. A failed campaign retains its evidence. It has no
+automatic retry. Each new directory has a separate budget. Keep the
+original runtime and problem files for replay.
+
+The baseline minimizes the sum of squared standardized training residuals
+over all parameters. There is no prior penalty or holdout contribution.
+This assumes independent Gaussian errors with fixed supplied sigma.
+For each grid coordinate, the algorithm fixes the named parameter and
+refits all others using the problem's finite-difference solver controls.
+Add a second named array under axes for a joint grid. Arrays are strictly
+increasing physical values, with 2 to 256 values each. Output coordinates
+follow axis_order in problem order. Each of 1 to 16 starts specifies all
+parameters. Identical free-coordinate starts collapse after projection.
+An entirely fixed point costs one training evaluation. The preview counts
+all training experiments and reserves the full per-fit evaluation budget
+even when deterministic evaluations can be reused. At most 4096 conditional
+fits and one million model callbacks may be requested per campaign.
+
+For the read-only GUI, use the usual build and verify commands with:
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"profile-likelihood",
+     "evidence":{"root":"profile-run"}}
+
+Replay repeats the optimization using saved raw responses checked against
+request identities and receipt digests. This checks reproducibility with
+the same optimizer. It cannot prove global optimality. Inspect all trials,
+their reasons and the baseline before interpreting delta_chi2. A failed
+best baseline or a materially better conditional fit suppresses all inside
+decisions. A failed best conditional fit leaves that point null. For one
+axis, sampled_components lists consecutive accepted grid samples, splitting
+at unresolved or excluded points. A grid edge is not a measured crossing.
+No interpolation, automatic coverage guarantee or posterior probability
+is implied. For joint grids, plot the sampled mask and retain null cells.
