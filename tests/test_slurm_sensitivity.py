@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,7 @@ import local_sensitivity as local
 import sensitivity_batches as batches
 import slurm_campaign as campaign
 import slurm_sensitivity as slurm
+import gui_task as facade
 
 SPACE = b'x 0 1 linear\ny 0 1 linear\n'
 OUTPUTS = [{'name': 'pressure', 'unit': 'Pa'}, {'name': 'flow', 'unit': 'm3/s'}]
@@ -109,6 +111,104 @@ class SlurmSensitivityTests(unittest.TestCase):
         self.assertEqual([r['values'] for r in table['rows']],
                          [[x-2*y, -3*x+4*y] for x, y in self.m['points']])
         self.assertEqual(len(list((self.root / 'runs').glob('*/attempt-*'))), 4)
+
+    def gui_fixture(self, limit=6):
+        self.initialize()
+        self.desc = self.path / 'descriptor.json'
+        design, plan = self.path / 'design.json', self.path / 'plan.json'
+        dr.atomic_json(design, self.m)
+        dr.atomic_json(plan, self.p)
+        d = dict(schema=facade.DESCRIPTOR, kind='slurm-sensitivity', task_id='study',
+                 manifest=str(design), plan=str(plan), root=str(self.root),
+                 shards_dir=str(self.folder), approval_sha256='0'*64,
+                 retry_states=['FAILED'], max_task_attempts=limit)
+        dr.atomic_json(self.desc, d)
+        command = [sys.executable, facade.__file__, 'slurm-approval', '--descriptor', str(self.desc)]
+        d['approval_sha256'] = json.loads(subprocess.check_output(command))['approval_sha256']
+        dr.atomic_json(self.desc, d)
+        return d
+
+    def test_gui_dispatch_monitor_retry_harvest(self):
+        d = self.gui_fixture()
+        before = facade.status(self.desc)
+        self.assertEqual(before['allowed_actions'], ['submit'])
+        self.assertEqual(before['preview']['budget']['requested'], 5)
+        calls = []
+
+        def scheduler(args, **kwargs):
+            if args[0] == 'sbatch':
+                calls.append(args)
+                return str(700 + len(calls))
+            self.assertEqual(args[0], 'sacct')
+            return '701_1|FAILED|1:0\n701_2|RUNNING|0:0\n' if '701' in args else '702_1|RUNNING|0:0\n'
+
+        with patch.object(facade.cluster, 'subprocess') as backend:
+            backend.check_output.side_effect = scheduler
+            result = facade.operate(self.desc, 'submit', before['status_sha256'])
+            self.assertEqual(result['scheduler_report']['job_id'], '701')
+            self.assertEqual(result['status']['budget']['remaining'], 1)
+            self.assertEqual(result['status']['allowed_actions'], ['retry'])
+            campaign.worker(self.root, 0)
+            with self.assertRaisesRegex(ValueError, 'stale'):
+                facade.operate(self.desc, 'retry', result['status']['status_sha256'])
+            current = facade.status(self.desc)
+            self.assertEqual(current['progress']['verified_tasks'], 1)
+            retry = facade.operate(self.desc, 'retry', current['status_sha256'])
+            self.assertEqual(retry['scheduler_report']['indices'], [1])
+            self.assertEqual(retry['status']['allowed_actions'], ['harvest'])
+            self.assertEqual(retry['status']['budget']['remaining'], 0)
+            for i in range(1, 5):
+                campaign.worker(self.root, i)
+            done = facade.status(self.desc)
+            self.assertEqual(done['status'], 'verified')
+            self.assertFalse(done['progress']['collection_complete'])
+            result = facade.operate(self.desc, 'harvest', done['status_sha256'])
+            self.assertEqual(result['scheduler_report']['new_rows'], 6)
+            self.assertTrue(result['status']['progress']['collection_complete'])
+            again = facade.operate(self.desc, 'harvest', result['status']['status_sha256'])
+            self.assertEqual(again['scheduler_report']['new_rows'], 0)
+            self.assertEqual(len(calls), 2)
+            dr.atomic_json(self.desc, dict(d, max_task_attempts=7))
+            with self.assertRaisesRegex(ValueError, 'approval mismatch'):
+                facade.status(self.desc)
+
+    def test_gui_receipt_survives_accounting_outage(self):
+        self.gui_fixture()
+        before = facade.status(self.desc)
+        with patch.object(facade.cluster, 'subprocess') as backend:
+            backend.check_output.side_effect = ['987', subprocess.CalledProcessError(1, 'sacct')]
+            result = facade.operate(self.desc, 'submit', before['status_sha256'])
+            self.assertIsNone(result['status'])
+            self.assertTrue(result['refresh_required'])
+            self.assertEqual(result['scheduler_report']['job_id'], '987')
+            backend.check_output.side_effect = None
+            backend.check_output.return_value = ''
+            self.assertEqual(facade.status(self.desc)['jobs'], ['987'])
+            with self.assertRaisesRegex(ValueError, 'stale'):
+                facade.operate(self.desc, 'submit', before['status_sha256'])
+
+    def test_gui_uncertain_requires_matching_job(self):
+        self.gui_fixture()
+        before = facade.status(self.desc)
+        with patch.object(facade.cluster, 'subprocess') as backend:
+            backend.check_output.return_value = 'lost'
+            with self.assertRaisesRegex(RuntimeError, 'ambiguous'):
+                facade.operate(self.desc, 'submit', before['status_sha256'])
+            status = facade.status(self.desc)
+            self.assertEqual(status['allowed_actions'], ['reconcile'])
+            self.assertEqual(status['budget']['reserved'], 5)
+            intent, = status['pending_intents']
+            token = status['status_sha256']
+            with self.assertRaisesRegex(RuntimeError, 'identity'):
+                facade.operate(self.desc, 'reconcile', token, job_id='888')
+            backend.check_output.side_effect = [
+                ''.join(f'999_{i}|eonopt-{intent}|RUNNING\n' for i in range(5)),
+                '999_0|RUNNING|0:0\n']
+            after = facade.operate(self.desc, 'reconcile', token, job_id='999')['status']
+            self.assertEqual(after['jobs'], ['999'])
+            self.assertEqual(after['budget'], status['budget'])
+            self.assertFalse(after['pending_intents'])
+            self.assertEqual(sum(c.args[0][0] == 'sbatch' for c in backend.check_output.call_args_list), 1)
 
     def test_preview_cli(self):
         self.initialize()
