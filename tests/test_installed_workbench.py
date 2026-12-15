@@ -123,6 +123,12 @@ def main():
         gate(view['payload']['source']['plan_sha256']==plan['plan_sha256'],'installed plan binding missing')
         gate(view['payload']['completion']['execution_budget']['remaining_model_callbacks']==0,
              'installed cumulative budget mismatch')
+        write('diagnostics.json',{'schema':gui.REQUEST,'kind':'inverse-workbench','evidence':{'root':'job'}})
+        for action in ('build','verify'):
+            invoke('gui_view.py',action,'--request','diagnostics.json','--view','diagnostics-view.json')
+        diagnostics=json.loads((work/'diagnostics-view.json').read_bytes())['payload']
+        gate(diagnostics['source']['view_sha256']==view['payload']['view_sha256'],
+             'relocated inverse workbench source mismatch')
         write('workflow-request.json',{'schema':workflow.REQUEST,'entries':[{
             'model_id':'manufactured','case_id':'inverse','kind':'inverse-task','request':'view-request.json',
             'expected_envelope_sha256':view['envelope_sha256']}]})

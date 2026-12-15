@@ -13,6 +13,7 @@ SCHEMA = 'eonopt.gui-view.v1'
 REQUEST_LIMIT = 1024 * 1024
 VIEW_LIMIT = 64 * 1024 * 1024
 PROVIDERS = {
+    'inverse-workbench': ('inverse_workbench', 'eonopt.inverse-workbench.v1'),
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
     'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
     'native-periodic': ('native_periodic_task', 'eonopt.native-periodic-view.v1'),
@@ -84,10 +85,12 @@ def resolve_request(request_path, output, *, sensitivity_only=False):
         require(evidence and set(evidence) <= {'sobol', 'morris'}, 'invalid workbench methods')
         return kind, {method: resolve_request(path(child), output, sensitivity_only=True)[1]
                       for method, child in evidence.items()}
+    if kind == 'inverse-workbench' and set(evidence) == {'root'}:
+        return kind, {'root': path(evidence['root'], True)}
     if kind in ('inverse-task','native-periodic'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
-    if kind == 'archived-inverse':
+    if kind in ('archived-inverse', 'inverse-workbench'):
         require(set(evidence)=={'root','problem','specs'} and isinstance(evidence['specs'],dict)
                 and 1<=len(evidence['specs'])<=64,'invalid archived inverse evidence fields')
         return kind, {'root':path(evidence['root'],True),'problem':path(evidence['problem']),
@@ -115,7 +118,7 @@ def audit_payload(kind, args):
                              for method, child in args.items()})
     if kind in ('inverse-task','native-periodic'):
         return module.build(args['root'])
-    if kind == 'archived-inverse':
+    if kind in ('archived-inverse', 'inverse-workbench'):
         return module.build(**args)
     if kind == 'joint-periodic':
         return module.build(module.audit.bounded(args['summary']), module.audit.bounded(args['rows']))

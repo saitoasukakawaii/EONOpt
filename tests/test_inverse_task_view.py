@@ -42,6 +42,25 @@ class ProjectionTests(unittest.TestCase):
         return view.assemble(self.plan, self.state, self.report, self.audit, self.config,
                              lambda rec: self.responses[rec['key']])
 
+    def test_workbench_no_accepted_step_and_active_bound(self):
+        import inverse_workbench as bench
+        params = self.plan['parameters']
+        params[0]['initial'] = 2.
+        self.report['initial'] = [2.]
+        for record in self.report['evaluation_receipts']:
+            record['parameters'] = [2.]
+        self.report['physical_weighted_sensitivity_columns'] = [[0.,0.]]
+        self.report['evaluation_receipts'].append(dict(purpose='optimization', experiment='T',
+                                                        parameters=[2.], objective=.125))
+        self.report['calibration'].update(trace=[], evaluations=1, objective=.125+.5*(1.5/2)**2)
+        self.audit.update(scaled_qr_pivots=[], data_rank=0, data_rank_relative_threshold=1e-8)
+        self.config['parameters'] = copy.deepcopy(params)
+        result = bench.diagnostics(self.build(), self.report, self.audit)
+        self.assertEqual(result['history']['accepted'], [])
+        self.assertIn('active_parameter_bounds', result['warnings'])
+        self.assertIn('stationarity_not_confirmed', result['warnings'])
+        self.assertEqual(result['identifiability']['active_bounds'], ['x'])
+
     def test_projection(self):
         v = self.build()
         self.assertEqual(v['parameters'][0]['local_sd'], .5)
@@ -160,6 +179,14 @@ class ActualTaskView(unittest.TestCase):
                 self.assertEqual(payload['parameters'],v['parameters'])
                 self.assertEqual(payload['experiments'],v['experiments'])
                 self.assertFalse(payload['archive_replay']['runtime_preflight_performed'])
+                diagnostic = moved/'workbench-request.json'
+                diagnostic.write_bytes(gui.canonical(dict(task.read(request), kind='inverse-workbench')))
+                wb = gui.build(diagnostic, moved/'workbench.json')['payload']
+                self.assertEqual(wb['source']['kind'], 'archived-inverse')
+                self.assertEqual(wb['source']['view_sha256'], payload['view_sha256'])
+                self.assertEqual(wb['correlation_pairs'], [])
+                self.assertEqual(wb['identifiability']['nullity'], 0)
+                self.assertEqual(wb['history']['accepted'][-1]['parameters'], [v['parameters'][0]['recovered']])
                 self.assertEqual((job/'state.json').read_bytes(),state_bytes)
                 self.assertEqual((moved/'problem.json').read_bytes(),problem_bytes)
                 self.assertFalse((job/'task.lock').exists())

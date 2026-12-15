@@ -156,3 +156,49 @@ increase and end at the full base count.
 
 Retain the original audit marker. Sampling derives a new child view digest
 while preserving the original delivery and numerical audit identities.
+
+## EOPT-163 — inverse workbench for schema-1 tasks
+
+Use the existing gui_view.py build and verify commands. For a completed
+local task, save this request beside its job directory.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"inverse-workbench",
+     "evidence":{"root":"job"}}
+
+For a relocated archive, include both the original problem and a map of
+all experiment names to their archived spec files.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"inverse-workbench",
+     "evidence":{"root":"job","problem":"problem.json",
+                 "specs":{"train":"train.json","holdout":"holdout.json"}}}
+
+Each path runs the corresponding inverse evidence audit before projecting
+diagnostics. The source contains the original view digest. Neither path
+dispatches a model. Native periodic reports use a separate evidence format.
+
+The eonopt.inverse-workbench.v1 payload includes the following fields.
+
+- **identifiability** reports numerical rank and nullity of the weighted
+  training Jacobian scaled by parameter range, excluding prior terms.
+  QR pivots are in elimination order. Do not assign them to parameter
+  names. A strong prior can give finite local SD even with deficient data
+  rank. A large individual column norm does not imply independent effects.
+- **parameters** includes the local SD divided by prior SD and an unclipped
+  marginal Gaussian range centered at the fitted value with half-width
+  1.95996398454 times the local SD. Check warnings and completion.stationary
+  before interpreting it. It ignores truncation, nonlinearity and joint
+  coverage. Schema-1 does not declare display units.
+- **local_uncertainty** includes the covariance, correlation matrix and
+  parameter order. **correlation_pairs** lists unique pairs in descending
+  order of absolute correlation, retaining the sign.
+- **residuals** summarizes the initial and final (prediction minus observation)
+  divided by observation sigma. Means and RMS pool individual responses
+  within each role. The largest magnitude entry keeps its sign. Use
+  **experiments** for the underlying observed and predicted values.
+- **history** starts with the first optimization callback and includes only
+  reported accepted steps after that. Each point matches an ordered group
+  of training receipts. Its objective is the training half sum of squared
+  weighted residuals plus the Gaussian prior penalty. Holdout responses
+  are excluded. Callback numbers indicate the first ordered match and
+  include probes and cache hits in the count. The adapter does not replay
+  acceptance decisions or independently certify iteration numbers.
