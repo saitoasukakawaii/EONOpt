@@ -17,6 +17,7 @@ PROVIDERS = {
     'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
     'native-periodic': ('native_periodic_task', 'eonopt.native-periodic-view.v1'),
     'sensitivity': ('sensitivity_view', 'eonopt.sensitivity-view.v1'),
+    'sensitivity-workbench': ('sensitivity_workbench', 'eonopt.sensitivity-workbench.v1'),
     'joint-periodic': ('joint_periodic_view', 'eonopt.joint-periodic-view.v1'),
 }
 
@@ -61,13 +62,14 @@ def provider(kind):
     return importlib.import_module(module)
 
 
-def resolve_request(request_path, output):
+def resolve_request(request_path, output, *, sensitivity_only=False):
     request_path = Path(request_path).resolve(strict=True)
     spec = read(request_path, REQUEST_LIMIT)
     require(isinstance(spec, dict) and set(spec) == {'schema', 'kind', 'evidence'} and
             spec['schema'] == REQUEST and isinstance(spec['kind'], str) and
             spec['kind'] in PROVIDERS and isinstance(spec['evidence'], dict), 'invalid view request')
     kind, evidence = spec['kind'], spec['evidence']
+    require(not sensitivity_only or kind == 'sensitivity', 'expected a sensitivity child request')
     out = Path(output).resolve()
     require(out != request_path, 'output aliases request')
 
@@ -78,6 +80,10 @@ def resolve_request(request_path, output):
         require(p != out and (not directory or p not in out.parents), 'output inside or aliases evidence')
         return p
 
+    if kind == 'sensitivity-workbench':
+        require(evidence and set(evidence) <= {'sobol', 'morris'}, 'invalid workbench methods')
+        return kind, {method: resolve_request(path(child), output, sensitivity_only=True)[1]
+                      for method, child in evidence.items()}
     if kind in ('inverse-task','native-periodic'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
@@ -104,6 +110,9 @@ def resolve_request(request_path, output):
 
 def audit_payload(kind, args):
     module = provider(kind)
+    if kind == 'sensitivity-workbench':
+        return module.build({method: audit_payload('sensitivity', child)
+                             for method, child in args.items()})
     if kind in ('inverse-task','native-periodic'):
         return module.build(args['root'])
     if kind == 'archived-inverse':

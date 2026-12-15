@@ -165,10 +165,11 @@ def evidence_source(path, study):
                      'collection_sha256': plan['collection_sha256'], 'rows': responses['rows']}]
 
 
-def evidence(path, directory, action, expected=None, cli=None):
+def evidence(path, directory, action, expected=None, cli=None, *, sampling=None):
     """Publish a recoverable native reduction and independently replay its audit."""
+    require(sampling is None or action == 'workbench', 'sampling requires workbench')
     writing = action == 'finalize'
-    require(action in ('finalize', 'verify', 'view') and
+    require(action in ('finalize', 'verify', 'view', 'workbench') and
             (task.approved_hash(expected) if writing else expected is None and cli is None),
             'finalize requires status approval; verify/view take no CLI or approval')
     directory = Path(directory)
@@ -225,24 +226,43 @@ def evidence(path, directory, action, expected=None, cli=None):
         else:
             require(marker.is_file() and dr.canonical(collection.read_json(marker)) == dr.canonical(report),
                     'missing or mismatched study audit')
+        if action == 'workbench':
+            import sensitivity_workbench
+            if sampling is not None:
+                import sensitivity_uncertainty
+                sample = sensitivity_uncertainty.report(space, manifest, plan, shards, receipt, **sampling)
+                payload = sensitivity_view.build(space, manifest, plan, shards, receipt, sample)
+                require(evidence_source(path, study)[0] == source, 'study changed during sampling')
+                view = gui.envelope('sensitivity', payload)
+            return gui.envelope('sensitivity-workbench',
+                                sensitivity_workbench.build({manifest['method']: view['payload']}))
         return view if action == 'view' else report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['status', 'submit', 'retry', 'harvest-all', 'finalize', 'verify', 'view'])
+    parser.add_argument('action', choices=['status', 'submit', 'retry', 'harvest-all', 'finalize', 'verify', 'view', 'workbench'])
     parser.add_argument('--study', type=Path, required=True)
     parser.add_argument('--task-id')
     parser.add_argument('--expected-status-sha256')
     parser.add_argument('--evidence-dir', type=Path)
     parser.add_argument('--cli', type=Path)
+    parser.add_argument('--replicates', type=int)
+    parser.add_argument('--seed', type=int)
+    parser.add_argument('--confidence', type=float)
+    parser.add_argument('--prefix-count', type=int, action='append', dest='prefixes')
     args = parser.parse_args()
     try:
-        audit = args.action in ('finalize', 'verify', 'view')
+        controls = {k: getattr(args, k) for k in ('replicates', 'seed', 'confidence', 'prefixes')
+                    if getattr(args, k) is not None}
+        require(not controls or (args.action == 'workbench' and 'replicates' in controls),
+                'sampling options require workbench and --replicates')
+        audit = args.action in ('finalize', 'verify', 'view', 'workbench')
         require(audit or (args.evidence_dir is None and args.cli is None), 'unexpected evidence options')
         if audit:
             require(args.evidence_dir is not None and args.task_id is None, 'study evidence directory required')
-            value = evidence(args.study, args.evidence_dir, args.action, args.expected_status_sha256, args.cli)
+            value = evidence(args.study, args.evidence_dir, args.action, args.expected_status_sha256, args.cli,
+                             sampling=controls or None)
         elif args.action == 'status':
             require(args.task_id is None and args.expected_status_sha256 is None,
                     'status accepts only --study')
