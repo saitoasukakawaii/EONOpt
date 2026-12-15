@@ -105,7 +105,9 @@ def joint(base):
             if edge not in edges:
                 segments.append(cuts)
                 edges.add(edge)
+    import profile_contours as contours
     return dict(axes=[xs,ys], inside=mask, components=groups, segments=segments,
+                **contours.trace(segments),
                 incomplete_cells=gaps, ambiguous_cells=ambiguous)
 
 
@@ -121,8 +123,11 @@ def envelope(base, region, **extra):
 def preview(parent, tolerance, rounds, cap):
     parent = Path(parent).resolve(strict=True)
     base = profile.build(parent)
-    require(len(base['axis_order']) == 1 and base['baseline_valid'], 'valid one-axis baseline required')
-    require(type(tolerance) in (int, float) and math.isfinite(tolerance) and tolerance > 0 and
+    dim = len(base['axis_order'])
+    require(dim in (1, 2) and base['baseline_valid'], 'valid profile baseline required')
+    widths = [tolerance] if dim == 1 else tolerance
+    require(isinstance(widths, list) and len(widths) == dim and
+            all(type(t) in (int, float) and math.isfinite(t) and t > 0 for t in widths) and
             type(rounds) is int and 1 <= rounds <= 52, 'invalid refinement controls')
     plan = task.verify(task.read(parent/'plan.json'), 'plan_sha256')
     require(plan['plan_sha256'] == base['source']['plan_sha256'], 'parent plan changed')
@@ -130,6 +135,23 @@ def preview(parent, tolerance, rounds, cap):
     fresh, p = profile.preview(plan['inverse']['problem_path'], req)
     require(fresh == plan, 'parent runtime changed')
     fixed, free, _, _, seeds, _ = profile.layout(p, req['axes'], req['starts'], req['cutoff'])
+    if dim == 2:
+        import profile_contours as contours
+        require(type(cap) is int and 0 < cap <= 1000000, 'invalid refinement budget')
+        per_point = len(seeds) * (p['options']['budget'] if free else 1) * sum(
+            e['role'] == 'train' for e in p['experiments'])
+        limit = min(4096 // len(seeds), cap // per_point)
+        points = {tuple(pt['coordinates']): pt for pt in base['points']}
+        _, count, _, _ = contours.propose(points, widths)
+        require(count > 0, 'no refinable joint crossings')
+        require(count <= limit, 'first joint round exceeds refinement budget or fit limit')
+        body = dict(schema='eonopt.joint-refinement.v1', parent=str(parent),
+                    source_view_sha256=base['view_sha256'], tolerance=widths, rounds=rounds,
+                    max_model_callbacks=cap, callback_upper_bound=limit*per_point,
+                    first_round_points=count, callbacks_per_point=per_point, point_limit=limit,
+                    axis_order=base['axis_order'], implementation_sha256=task.sha(__file__),
+                    contours_sha256=task.sha(contours.__file__))
+        return task.seal(body, 'plan_sha256'), (base, plan, p, fixed, free, seeds)
     count = 0
     for a, b in brackets(base['points']):
         width = b['coordinates'][0]-a['coordinates'][0]
@@ -184,10 +206,19 @@ def evaluate(root, spec, context, replay):
             values.extend((v-y)/s for v,y,s in zip(predicted, e['observed'], e['sigma']))
         return values
 
-    def solve(x):
-        return profile.fit(p, residual, {index:x}, free, seeds)
+    if len(base['axis_order']) == 2:
+        import profile_contours as contours
 
-    result = refine(base, spec['tolerance'], spec['rounds'], solve)
+        def solve_pair(xy):
+            return profile.fit(p, residual, dict(zip(index, xy)), free, seeds)
+
+        result = contours.refine(base, spec['tolerance'], spec['rounds'], spec['point_limit'],
+                                 solve_pair, joint)
+    else:
+        def solve(x):
+            return profile.fit(p, residual, {index:x}, free, seeds)
+
+        result = refine(base, spec['tolerance'], spec['rounds'], solve)
     require(task.canonical(task.read(parent/'profile.json')) == task.canonical(base) and
             task.canonical(task.read(parent/'plan.json')) == task.canonical(plan) and
             profile.preview(p['path'], plan['request'])[0] == plan and
@@ -219,6 +250,14 @@ def build(root):
     with task.controller(root):
         spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
         fresh, context = preview(spec['parent'], spec['tolerance'], spec['rounds'], spec['max_model_callbacks'])
+        # Read-only replay of the previous one-axis implementation (LF and CRLF).
+        # Fresh executions always require the current implementation digest.
+        if spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
+                'ab717d1a4f13369f0f38ecf9a9eb443b746559616244ed404f3746b2da208f3c',
+                '462dc3d941da0892cb641fbd0742ce383a7853fb9657a21c6d57f458c4e34dcb'):
+            fresh['implementation_sha256'] = spec['implementation_sha256']
+            fresh.pop('plan_sha256')
+            fresh = task.seal(fresh, 'plan_sha256')
         require(task.canonical(spec) == task.canonical(fresh), 'refinement source changed')
         result = evaluate(root, spec, context, True)
         require(task.canonical(task.read(root/'regions.json')) == task.canonical(result),
@@ -235,11 +274,13 @@ def main():
     for cmd in (commands.add_parser('preview'), run):
         cmd.add_argument('--parent', type=Path, required=True)
         cmd.add_argument('--tolerance', type=float, required=True)
+        cmd.add_argument('--y-tolerance', type=float, help='second physical axis width for joint grids')
         cmd.add_argument('--rounds', type=int, required=True)
         cmd.add_argument('--max-model-callbacks', type=int, required=True)
     args = parser.parse_args()
     try:
-        controls = args.tolerance, args.rounds, args.max_model_callbacks
+        tolerance = args.tolerance if args.y_tolerance is None else [args.tolerance, args.y_tolerance]
+        controls = tolerance, args.rounds, args.max_model_callbacks
         if args.action == 'preview':
             result = preview(args.parent, *controls)[0]
         else:

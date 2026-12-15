@@ -90,6 +90,8 @@ def main():
         import gui_parameters as gp
         import gui_inverse_plan as planner
         import gui_view as gui
+        import profile_contours
+        gate(profile_contours.trace([])["paths"] == [], "missing profile contour support")
         gate(gui.provider("sensitivity-workbench").SCHEMA == "eonopt.sensitivity-workbench.v1",
              "missing sensitivity workbench provider")
         import gui_workflow as workflow
