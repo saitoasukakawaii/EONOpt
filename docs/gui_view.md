@@ -284,3 +284,47 @@ checks every saved fit against a full deterministic replay before publishing
 profile.json. A complete batch supports the same profile_likelihood.py verify
 and profile-likelihood GUI request as a single run. Status is a progress
 summary. Use verify for the full numerical and raw response check.
+
+## EOPT-165 — profile boundary refinement and joint regions
+
+For a completed profile or batch, use this read-only GUI request with
+gui_view.py build and verify. It replays receipts without launching models.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"profile-regions",
+     "evidence":{"root":"profile-run"}}
+
+A valid baseline is required. For one axis, region.brackets lists adjacent
+resolved grid samples on opposite sides of the cutoff. lower_inside tells
+which endpoint passed. An unrefined bracket has status round_limit or
+precision_limit. Each connected run of accepted samples is separate.
+Unresolved points break runs. No crossing is inferred between two samples
+with the same classification. Use an adequate initial grid to find narrow
+or disconnected features.
+
+To refine one-dimensional crossings, review a separate plan and its
+additional callback bound. The tolerance is an absolute width in physical
+parameter coordinates. The worst-case budget reserves one conditional
+multistart fit per original crossing wider than tolerance per round.
+No baseline fit is dispatched. The parent grid and original receipts
+remain in their original directory.
+
+    python profile_regions.py preview --parent profile-run --tolerance 0.001 --rounds 12 --max-model-callbacks 5000
+    python profile_regions.py run --parent profile-run --tolerance 0.001 --rounds 12 --max-model-callbacks 5000 --expected-plan-sha256 DIGEST --root refined
+
+Use a new sibling directory for refined. In the GUI request above, set
+root to refined to verify and inspect the result. Keep both directories
+and the original runtime available. Each midpoint fixes the profiled
+coordinate and refits the remaining parameters. Refinement ends at the
+requested width, the round limit, a floating-point limit or an unresolved
+fit. A better conditional fit invalidates the reference and aborts the run.
+No automatic retry or change to the original cutoff occurs.
+
+For two axes, region.axes follows axis_order and inside[i][j] corresponds
+to the physical point (axes[0][i], axes[1][j]). Components contain grid
+indices connected by horizontal or vertical steps. Segments are pairs of
+physical coordinates obtained by interpolating delta chi-square along cell
+edges. A segment approximates the sampled contour. Cells with missing fits
+or four edge crossings are reported by their lower-left indices in
+incomplete_cells or ambiguous_cells. Leave these gaps open when rendering.
+A component touching the grid edge may extend beyond the sampled region.
+These diagnostics do not assign a confidence level to the supplied cutoff.
