@@ -255,3 +255,32 @@ axis, sampled_components lists consecutive accepted grid samples, splitting
 at unresolved or excluded points. A grid edge is not a measured crossing.
 No interpolation, automatic coverage guarantee or posterior probability
 is implied. For joint grids, plot the sampled mask and retain null cells.
+
+### EOPT-164B — advance a profile in bounded batches
+
+For a long grid, use the same profile preview and approval digest with a
+new batch directory. Prepare validates the plan without running models.
+
+    python profile_batches.py prepare --problem problem.json --request profile-request.json --root batch --expected-plan-sha256 DIGEST
+    python profile_batches.py status --root batch
+    python profile_batches.py advance --root batch --units 2 --expected-status-sha256 STATUS_DIGEST
+
+One unit fits the full baseline or one conditional grid point across all
+distinct starts. The first unit is always the baseline. Status shows the
+next unit and its worst-case model callback count. Advance runs up to the
+requested number of remaining units. Use the latest status_sha256 on each
+advance. Completed callbacks count the logical evaluations in committed
+fits, including cache hits. Partial units do not enter this count.
+
+Each completed unit has an atomic checkpoint. After interruption, inspect
+any remaining task or worker locks before manual recovery. Refresh status
+and advance again. The controller skips completed units and can reconstruct
+a partial fit from successful cached model runs. An attempt without a
+success receipt blocks automatic redispatch. Keep the original runtime and
+all evidence intact. Do not run multiple writers against one directory.
+
+At ready_to_verify, advance performs only receipt replay. The controller
+checks every saved fit against a full deterministic replay before publishing
+profile.json. A complete batch supports the same profile_likelihood.py verify
+and profile-likelihood GUI request as a single run. Status is a progress
+summary. Use verify for the full numerical and raw response check.

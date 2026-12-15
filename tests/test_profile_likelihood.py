@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
 import gui_view as gui
 import profile_likelihood as profile
+import profile_batches as batches
 import test_inverse_task_integration as fixture
 
 
@@ -67,6 +68,89 @@ class Profiles(unittest.TestCase):
         for axes in ({'x':[1,1]}, {'y':[0,1]}, {'x':[-3,0]}, {'x':[0,True]}, {'x':[1,0]}):
             with self.assertRaises(ValueError):
                 profile.layout(problem(1), axes, [[0]], 1.)
+
+    def test_batch_interruption_and_receipt_only_completion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config, _ = fixture.TaskIntegration().fixture(root)
+            req = dict(schema=profile.REQUEST, axes={'x':[.8,.9,1.1]},
+                       starts=[[1.4]], cutoff=3.84, max_model_callbacks=43)
+            job = root/'batch'
+            plan, _ = profile.preview(config, req)
+            with patch.object(profile.runner, 'run', side_effect=AssertionError('early dispatch')):
+                first = batches.prepare(config, req, job, plan['plan_sha256'])
+            self.assertEqual(first['total_units'], 4)
+            self.assertEqual(first['next_unit']['kind'], 'baseline')
+            initial = batches.advance(job, first['status_sha256'], 1)
+            self.assertEqual(initial['completed_units'], 1)
+            self.assertEqual(initial['next_unit']['fixed'], {'x':.8})
+            with self.assertRaisesRegex(ValueError, 'stale'):
+                batches.advance(job, first['status_sha256'], 1)
+            with profile.task.controller(job):
+                with self.assertRaisesRegex(RuntimeError, 'locked'):
+                    batches.status(job)
+            original = batches.run_unit
+            def interrupt(*args):
+                if args[3] == 2:
+                    raise RuntimeError('interruption')
+                return original(*args)
+            with patch.object(batches, 'run_unit', side_effect=interrupt):
+                with self.assertRaisesRegex(RuntimeError, 'interruption'):
+                    batches.advance(job, initial['status_sha256'], 3)
+            current = batches.status(job)
+            self.assertEqual(current['completed_units'], 2)
+            self.assertFalse((job/'profile.json').exists())
+            with patch.object(profile, 'evaluate', side_effect=RuntimeError('verification stopped')):
+                with self.assertRaisesRegex(RuntimeError, 'verification stopped'):
+                    batches.advance(job, current['status_sha256'], 2)
+            pending = batches.status(job)
+            self.assertEqual(pending['phase'], 'ready_to_verify')
+            with patch.object(profile.runner, 'run', side_effect=AssertionError('unexpected dispatch')):
+                done = batches.advance(job, pending['status_sha256'], 1)
+                self.assertEqual(done['phase'], 'complete')
+                result = profile.build(job)
+                self.assertEqual(result['model_callbacks'], done['completed_callbacks'])
+                self.assertEqual(result['unique_requests'], len(list(job.glob('evaluations/*/attempt-*'))))
+                self.assertEqual(result['points'][0]['coordinates'], [.8])
+                with self.assertRaisesRegex(ValueError, 'already complete'):
+                    batches.advance(job, done['status_sha256'], 1)
+
+    def test_batch_lost_checkpoint_and_uncertain_attempt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config, _ = fixture.TaskIntegration().fixture(root)
+            req = dict(schema=profile.REQUEST, axes={'x':[.8,.9]},
+                       starts=[[1.4]], cutoff=3.84, max_model_callbacks=42)
+            job = root/'batch'
+            plan, _ = profile.preview(config, req)
+            initial = batches.prepare(config, req, job, plan['plan_sha256'])
+            write = profile.task.write
+            target = '00000.json'
+
+            def interrupted(path, value):
+                if path.name == target:
+                    raise RuntimeError('lost checkpoint')
+                write(path, value)
+            with patch.object(profile.task, 'write', side_effect=interrupted):
+                with self.assertRaisesRegex(RuntimeError, 'lost checkpoint'):
+                    batches.advance(job, initial['status_sha256'], 1)
+            with patch.object(subprocess, 'Popen', side_effect=AssertionError('repeated solve')):
+                current = batches.advance(job, initial['status_sha256'], 1)
+            self.assertEqual(current['completed_units'], 1)
+            target = '00001.json'
+            with patch.object(profile.task, 'write', side_effect=interrupted):
+                with self.assertRaisesRegex(RuntimeError, 'lost checkpoint'):
+                    batches.advance(job, current['status_sha256'], 1)
+            for path in job.glob('evaluations/*/success.json'):
+                path.unlink()
+            with self.assertRaisesRegex(ValueError, 'unfinished or failed'):
+                batches.advance(job, current['status_sha256'], 1)
+            part = job/'parts'/'00000.json'
+            bad = profile.task.read(part)
+            bad['callbacks'] += 1
+            write(part, bad)
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                batches.status(job)
 
     def test_cli_approval_and_zero_dispatch_replay(self):
         with tempfile.TemporaryDirectory() as temp:
