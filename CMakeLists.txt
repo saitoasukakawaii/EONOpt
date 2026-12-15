@@ -470,7 +470,7 @@ endif()
 
 # EOPT-155E: common audited GUI envelope, with lazy provider discovery.
 if(EONOPT_INSTALL_PYTHON_TOOLS)
-  install(FILES tools/gui_view.py tools/sensitivity_workbench.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
+  install(FILES tools/gui_view.py tools/inverse_workbench.py tools/sensitivity_workbench.py DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/tools)
   install(FILES docs/gui_view.md DESTINATION ${CMAKE_INSTALL_DATADIR}/eonopt/docs)
 endif()
 if(BUILD_TESTING AND Python3_Interpreter_FOUND)

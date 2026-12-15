@@ -87,6 +87,61 @@ class ProviderIntegration(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'hash mismatch'):
                     gui.verify(request, output)
 
+    def test_inverse_workbench_rank_deficiency(self):
+        import inverse_task as task
+        import inverse_workbench as workbench
+        from test_inverse_task_integration import TaskIntegration
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            problem, model = TaskIntegration().fixture(root)
+            model.write_text("import json,sys\np=json.load(open('parameters.json'))\n"
+                             "json.dump({'responses':[(p['x']+p['y'])*float(sys.argv[1])]},"
+                             "open('responses.json','w'))\n", encoding='utf-8')
+            config = task.read(problem)
+            config['parameters'].append(dict(config['parameters'][0], name='y'))
+            for entry in config['experiments']:
+                spec = root/entry['spec']
+                write(spec, dict(task.read(spec), parameters=['x', 'y']))
+            write(problem, config)
+            job = root/'job'
+            task.prepare(problem, job)
+            task.run(job)
+            req, dest = root/'diagnostics.json', root/'result.json'
+            write(req, dict(schema=gui.REQUEST, kind='inverse-workbench', evidence={'root':'job'}))
+            with patch.object(task, 'execute', side_effect=AssertionError('model replay')):
+                result = gui.build(req, dest)
+                gui.publish(dest, result)
+                self.assertEqual(gui.verify(req, dest), result)
+            data = result['payload']
+            self.assertIn('data_rank_deficient', data['warnings'])
+            self.assertIn('gaussian_range_exceeds_bounds', data['warnings'])
+            self.assertEqual(data['identifiability']['nullity'], 1)
+            self.assertEqual(data['identifiability']['data_rank'], 1)
+            self.assertEqual(len(data['identifiability']['scaled_qr_pivots']), 1)
+            self.assertLess(data['correlation_pairs'][0]['correlation'], -.99)
+            for p in data['parameters']:
+                self.assertAlmostEqual(p['scaled_data_column_norm'], 30., places=6)
+                self.assertTrue(p['extends_past_bounds'])
+                self.assertLess(p['local_gaussian_95'][0], p['lower'])
+            self.assertAlmostEqual(data['residuals']['train']['initial']['weighted_rmse'], 12.)
+            self.assertAlmostEqual(data['residuals']['holdout']['initial']['weighted_rmse'], 18.)
+            history = data['history']
+            self.assertAlmostEqual(history['initial']['objective'], 72.)
+            self.assertGreater(history['accepted'][-1]['prior_objective'], 0.)
+            report = task.read(job/'run/inverse_report.json')
+            self.assertAlmostEqual(history['accepted'][-1]['objective'], report['calibration']['objective'])
+            report['calibration']['trace'][0]['objective'] += 1
+            with self.assertRaisesRegex(ValueError, 'accepted objective'):
+                workbench.history(report, data['parameters'], data['experiments']['train'])
+            history['accepted'][0]['objective'] += 1
+            data.pop('view_sha256')
+            data['view_sha256'] = gui.digest(data)
+            result.pop('envelope_sha256')
+            result['envelope_sha256'] = gui.digest(result)
+            write(dest, result)
+            with self.assertRaisesRegex(ValueError, 'recomputed evidence'):
+                gui.verify(req, dest)
+
     def test_sensitivity(self):
         import design_receipts as dr
         import sensitivity_view as direct
