@@ -14,6 +14,7 @@ REQUEST_LIMIT = 1024 * 1024
 VIEW_LIMIT = 64 * 1024 * 1024
 PROVIDERS = {
     'profile-likelihood': ('profile_likelihood', 'eonopt.profile-likelihood.v1'),
+    'profile-regions': ('profile_regions', 'eonopt.profile-regions.v1'),
     'inverse-workbench': ('inverse_workbench', 'eonopt.inverse-workbench.v1'),
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
     'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
@@ -88,7 +89,7 @@ def resolve_request(request_path, output, *, sensitivity_only=False):
                       for method, child in evidence.items()}
     if kind == 'inverse-workbench' and set(evidence) == {'root'}:
         return kind, {'root': path(evidence['root'], True)}
-    if kind in ('inverse-task','native-periodic','profile-likelihood'):
+    if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
     if kind in ('archived-inverse', 'inverse-workbench'):
@@ -117,7 +118,7 @@ def audit_payload(kind, args):
     if kind == 'sensitivity-workbench':
         return module.build({method: audit_payload('sensitivity', child)
                              for method, child in args.items()})
-    if kind in ('inverse-task','native-periodic','profile-likelihood'):
+    if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
         return module.build(args['root'])
     if kind in ('archived-inverse', 'inverse-workbench'):
         return module.build(**args)
