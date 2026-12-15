@@ -66,6 +66,7 @@ def main():
         invoke("inverse_task.py","--help")
         invoke("sensitivity_view.py","--help")
         invoke("inverse_task_view.py","--help")
+        invoke("profile_likelihood.py","--help")
         invoke("gui_view.py","--help")
         invoke("gui_view.py","capabilities")
         invoke("gui_parameters.py","--help")
