@@ -78,6 +78,7 @@ def main():
         invoke("native_periodic_sample.py","--help")
         invoke("archived_inverse_view.py","--help")
         invoke("gui_task.py","--help")
+        invoke("slurm_study.py","--help")
         invoke("sensitivity_task.py","--help")
         # Exercise the relocated GUI-bound controller and workflow, not
         # only --help. Reuse the same manufactured model specification.

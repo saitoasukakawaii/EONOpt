@@ -16,6 +16,7 @@ import sensitivity_batches as batches
 import slurm_campaign as campaign
 import slurm_sensitivity as slurm
 import gui_task as facade
+import slurm_study as study
 
 SPACE = b'x 0 1 linear\ny 0 1 linear\n'
 OUTPUTS = [{'name': 'pressure', 'unit': 'Pa'}, {'name': 'flow', 'unit': 'm3/s'}]
@@ -111,6 +112,107 @@ class SlurmSensitivityTests(unittest.TestCase):
         self.assertEqual([r['values'] for r in table['rows']],
                          [[x-2*y, -3*x+4*y] for x, y in self.m['points']])
         self.assertEqual(len(list((self.root / 'runs').glob('*/attempt-*'))), 4)
+
+    def make_study(self, cap=6, overlap=False, sobol=False):
+        points = [[0, 0], [2/3, 0], [2/3, 2/3], [1, 1], [1, 1/3], [1/3, 1/3]]
+        if sobol:
+            points = [[0, 0], [1, 1], [1, 0], [0, 1], [1, 0], [0, 1], [0, 0], [1, 1]]
+        with patch.object(dr, 'native', return_value=points):
+            self.m = dr.create_manifest(self.path / 'fixture', SPACE, 'sobol' if sobol else 'morris',
+                                        2, 7, None if sobol else 4)
+        digest, _, _ = local.evaluation_identity(self.spec, self.m)
+        self.p = c.make_plan(self.m, OUTPUTS, digest)
+        design, plan = self.path / 'design.json', self.path / 'plan.json'
+        dr.atomic_json(design, self.m)
+        dr.atomic_json(plan, self.p)
+        space = self.path / 'space.txt'
+        space.write_bytes(SPACE)
+        self.roots = [self.path / name for name in ('left', 'right')]
+        paths = []
+        for index, root in enumerate(self.roots):
+            slurm.initialize(root, self.m, self.p, self.spec, self.shards(),
+                             len(points)//2, 0 if overlap else index, 1, 1, '01:00:00')
+            desc = self.path / (root.name + '.json')
+            d = dict(schema=facade.DESCRIPTOR, kind='slurm-sensitivity', task_id=root.name,
+                     manifest=str(design), plan=str(plan), root=str(root),
+                     shards_dir=str(self.folder), approval_sha256='0'*64,
+                     retry_states=['FAILED'], max_task_attempts=10)
+            dr.atomic_json(desc, d)
+            d['approval_sha256'] = facade.cluster.approval(facade.descriptor(desc))['approval_sha256']
+            dr.atomic_json(desc, d)
+            paths.append(str(desc))
+        self.study = self.path / 'study.json'
+        dr.atomic_json(self.study, dict(schema=study.SCHEMA, descriptors=paths,
+                                        max_task_attempts=cap, space=str(space)))
+
+    def test_study_shared_budget_and_stale_selection(self):
+        self.make_study(cap=5)
+        cmd = [sys.executable, study.__file__, 'status', '--study', str(self.study)]
+        first = json.loads(subprocess.check_output(cmd))
+        self.assertEqual(len(first['dispatch_options']), 2)
+        with patch.object(facade.cluster, 'subprocess') as backend:
+            backend.check_output.side_effect = lambda cmd, **kw: (
+                '321' if cmd[0] == 'sbatch' else '321_0|FAILED|1:0\n')
+            study.operate(self.study, 'submit', first['status_sha256'], 'left')
+            with self.assertRaisesRegex(ValueError, 'stale'):
+                study.operate(self.study, 'submit', first['status_sha256'], 'right')
+            now = study.status(self.study)
+            self.assertEqual(now['budget']['remaining'], 2)
+            self.assertEqual(now['dispatch_options'], [
+                {'task_id': 'left', 'action': 'retry', 'attempts': 1}])
+            with self.assertRaisesRegex(ValueError, 'blocks'):
+                study.operate(self.study, 'submit', now['status_sha256'], 'right')
+            study.operate(self.study, 'retry', now['status_sha256'], 'left')
+            self.assertEqual(study.status(self.study)['budget']['reserved'], 4)
+            self.assertEqual(sum(c.args[0][0] == 'sbatch' for c in backend.check_output.call_args_list), 2)
+
+    def test_study_lock_and_uncertain(self):
+        self.make_study()
+        first = study.status(self.study)
+        with facade.adapter_lock(facade.descriptor(self.path / 'right.json')):
+            with self.assertRaisesRegex(RuntimeError, 'locked'):
+                study.status(self.study)
+        with patch.object(facade.cluster, 'subprocess') as backend:
+            backend.check_output.return_value = 'lost'
+            with self.assertRaisesRegex(RuntimeError, 'ambiguous'):
+                study.operate(self.study, 'submit', first['status_sha256'], 'left')
+            now = study.status(self.study)
+            self.assertTrue(now['uncertain_submission'])
+            self.assertEqual(now['dispatch_options'], [])
+            self.assertEqual(now['budget']['reserved'], 3)
+
+    def test_study_overlap(self):
+        self.make_study(overlap=True)
+        with self.assertRaisesRegex(ValueError, 'overlapping'):
+            study.status(self.study)
+
+    def test_study_partial_then_complete(self):
+        self.make_study()
+        def harvest():
+            return study.operate(self.study, 'harvest-all', study.status(self.study)['status_sha256'])
+        for i in range(3):
+            campaign.worker(self.roots[1], i)
+        partial = harvest()
+        self.assertIsNone(partial['analysis'])
+        self.assertEqual(partial['reports']['right']['new_rows'], 3)
+        for i in range(3):
+            campaign.worker(self.roots[0], i)
+        result = harvest()
+        self.assertEqual(result['reports']['right']['new_rows'], 0)
+        for output, expected in zip(result['analysis']['indices'], [[1, -2], [-3, 4]]):
+            for value, target in zip(output['mean'], expected):
+                self.assertAlmostEqual(value, target)
+        self.assertEqual(harvest()['analysis'], result['analysis'])
+
+    def test_study_sobol(self):
+        self.make_study(cap=8, sobol=True)
+        for root in self.roots:
+            for i in range(4):
+                campaign.worker(root, i)
+        result = study.operate(self.study, 'harvest-all', study.status(self.study)['status_sha256'])
+        indices = result['analysis']['indices'][0]
+        self.assertAlmostEqual(indices['variance'], 1.25)
+        self.assertEqual(indices['total'], [0.4, 0.0])
 
     def gui_fixture(self, limit=6):
         self.initialize()

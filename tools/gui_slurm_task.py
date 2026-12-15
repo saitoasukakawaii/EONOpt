@@ -51,6 +51,11 @@ def approval_body(d, binding):
 
 def snapshot(d, locked, schema):
     root, manifest, plan = inputs(d)
+    return interval_snapshot(d, locked, schema, manifest, plan)
+
+
+def interval_snapshot(d, locked, schema, manifest, plan, shared=None):
+    root = d['root']
     folder = d['shards_dir']
     with campaign.exclusive(root):
         binding = slurm.load_binding(root, manifest, plan)
@@ -67,9 +72,13 @@ def snapshot(d, locked, schema):
             indices = campaign.submission_indices(m, current, bool(entries), states)
             preview = slurm.dispatch_plan(root, manifest, plan, m, current, indices, states, limit)
         used = sum(len(e['indices']) for e in entries)
-        paths = slurm.batches.shard_paths([], folder)
-        collection, _ = slurm.collection.collect(manifest, plan, slurm.collection.read_shards(paths))
-        missing = set(collection['missing_row_ids'])
+        if shared is None:
+            paths = slurm.batches.shard_paths([], folder)
+            collection, _ = slurm.collection.collect(manifest, plan, slurm.collection.read_shards(paths))
+            missing = set(collection['missing_row_ids'])
+            missing_sha = gui.digest(sorted(missing))
+        else:
+            collection, missing, missing_sha = shared
         tasks = [dict(row, row_ids=groups[row['index']]['row_ids']) for row in current['rows']]
         verified = [t for t in tasks if t['state'] == 'VERIFIED']
         actions = []
@@ -97,7 +106,7 @@ def snapshot(d, locked, schema):
                 'progress': {'tasks': tasks, 'verified_tasks': len(verified),
                              'collection_received': collection['received'],
                              'collection_complete': collection['complete'],
-                             'missing_sha256': gui.digest(sorted(missing))},
+                             'missing_sha256': missing_sha},
                 'jobs': [e.get('job_id') for e in entries], 'pending_intents': pending,
                 'preview': preview, 'stationary': None, 'termination_reason': None,
                 'scope': 'one Slurm interval and shared collection; no statistical audit'}

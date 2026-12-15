@@ -98,3 +98,40 @@ an intent. A changed snapshot, empty selection or exceeded limit requires
 a fresh review. A preview digest checks freshness, not user identity.
 Slurm and workers can still change state after the snapshot. Keep the
 original controller for existing campaigns because its file hash is frozen.
+
+## EOPT-162B3 — coordinate multiple intervals
+
+Initialize one campaign per interval, then provision a trusted, approved
+slurm-sensitivity descriptor for each as described in gui_task.md. Use
+distinct task IDs and campaign roots, identical design and plan paths and
+a common shard directory. Register up to 256 descriptors in study.json.
+
+    {"schema":"eonopt.slurm-study.v1","max_task_attempts":150,
+     "space":"/shared/space.txt",
+     "descriptors":["/shared/left.json","/shared/right.json"]}
+
+Keep study inputs outside campaign and shard directories. All missing
+rows must be covered and no row may belong to two campaigns. Inspect
+the study budget and dispatch_options, then approve one named action
+using the current status_sha256. Refresh status after every change.
+
+    python tools/slurm_study.py status --study study.json
+    python tools/slurm_study.py submit --study study.json --task-id left --expected-status-sha256 TOKEN
+    python tools/slurm_study.py retry --study study.json --task-id left --expected-status-sha256 NEW_TOKEN
+    python tools/slurm_study.py harvest-all --study study.json --expected-status-sha256 CURRENT_TOKEN
+
+Each dispatch option is an alternative against the same remaining budget.
+The child allowed_actions reflect only local limits. The study sums the
+durable array indices across all registered ledgers, including retries
+and pending intents. Any ambiguous submission blocks new dispatch across
+the study. Use gui_task.py reconcile for that member before refreshing.
+Keep membership fixed and use this controller for all dispatches. Its
+locks serialize cooperating adapters. Direct submissions and changes
+to the trusted configuration can bypass this study-level limit.
+
+Harvest is incremental and idempotent. If interrupted, refresh and repeat.
+Partial collections return null analysis. Once complete, harvest-all
+automatically reconstructs Morris or Sobol statistics from ordered rows
+in output order, with the response digest. This is a reference estimate.
+Use sensitivity_delivery.py and the independent audit for native release
+evidence. No automatic retry, polling service or physical replay is started.
