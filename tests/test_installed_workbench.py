@@ -86,6 +86,8 @@ def main():
         import gui_parameters as gp
         import gui_inverse_plan as planner
         import gui_view as gui
+        gate(gui.provider("sensitivity-workbench").SCHEMA == "eonopt.sensitivity-workbench.v1",
+             "missing sensitivity workbench provider")
         import gui_workflow as workflow
         cfg={'schema':gp.CONFIG,'parameters':[{'name':'x','quantity':'dimensionless',
              'unit':'1','solver_unit':'1','lower':.5,'upper':2.,'initial':1.,

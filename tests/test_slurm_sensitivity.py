@@ -253,6 +253,10 @@ class SlurmSensitivityTests(unittest.TestCase):
                 view = study.evidence(self.study, self.out, 'view')
                 self.assertEqual(view['envelope_sha256'], report['envelope_sha256'])
                 self.assertEqual(view['payload']['design']['method'], 'morris')
+                table = study.evidence(self.study, self.out, 'workbench')
+                self.assertEqual(table['kind'], 'sensitivity-workbench')
+                self.assertEqual(table['payload']['sources']['morris']['view_sha256'],
+                                 view['payload']['view_sha256'])
         self.assertEqual(study.status(self.study)['status_sha256'], token)
         dr.atomic_json(self.out / 'audited.json', dict(report, audit_sha256='0'*64))
         with self.assertRaisesRegex(ValueError, 'mismatched'):
@@ -270,6 +274,11 @@ class SlurmSensitivityTests(unittest.TestCase):
         self.assertEqual(json.loads(subprocess.check_output(cmd + ['verify'] + args)), report)
         view = json.loads(subprocess.check_output(cmd + ['view'] + args))
         self.assertEqual(view['payload']['design']['method'], 'sobol')
+        sampled = json.loads(subprocess.check_output(cmd + ['workbench'] + args +
+                             ['--replicates', '100', '--seed', '11', '--confidence', '0.9']))
+        controls = sampled['payload']['sources']['sobol']['sampling']
+        self.assertEqual((controls['replicates'], controls['seed'], controls['confidence']), (100, 11, .9))
+        self.assertEqual(json.loads(subprocess.check_output(cmd + ['verify'] + args)), report)
         shard = next(self.folder.glob('*.json'))
         modified = c.read_json(shard)
         modified['rows'][0]['values'][0] += 1

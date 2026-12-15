@@ -15,6 +15,8 @@ import sensitivity_delivery as delivery
 import sensitivity_reference as reference
 import sensitivity_uncertainty as uncertainty
 import sensitivity_view as view
+import sensitivity_workbench as workbench
+import gui_view as gui
 
 CLI = None
 if __name__ == '__main__' and len(sys.argv) >= 3 and sys.argv[1] == '--native-cli':
@@ -52,6 +54,90 @@ class Tests(unittest.TestCase):
         points = [[0,0],[1,1],[1,1],[0,0],[1,0],[0,1],[0,1],[1,0]]
         self.args = fixture(self.binary, b'x 0 1 linear\ny 0 1 linear\n', 'sobol', points,
                             [[x+2*y,3*x-y] for x,y in points])
+
+    def child(self, args, method, sample=None):
+        space, manifest, plan, parts, receipt = args
+        directory = self.root/method
+        directory.mkdir()
+        (directory/'space.txt').write_bytes(space)
+        evidence = {'space':'space.txt', 'shards':['rows.json']}
+        dr.atomic_json(directory/'rows.json', parts[0])
+        for key, value in [('manifest',manifest), ('plan',plan), ('receipt',receipt), ('sampling',sample)]:
+            if value is not None:
+                evidence[key] = key+'.json'
+                dr.atomic_json(directory/evidence[key], value)
+        dr.atomic_json(directory/'request.json', dict(schema=gui.REQUEST, kind='sensitivity', evidence=evidence))
+        return method+'/request.json'
+
+    def test_workbench_paired_cli_and_forgery(self):
+        points = [[0,0],[2/3,0],[2/3,2/3],[1,1],[1,1/3],[1/3,1/3]]
+        morris = fixture(self.binary, self.args[0], 'morris', points,
+                         [[x+2*y,3*x-y] for x,y in points], 4)
+        sample = uncertainty.report(*self.args, replicates=100, seed=3)
+        evidence = {'morris':self.child(morris,'morris'), 'sobol':self.child(self.args,'sobol',sample)}
+        request, result = self.root/'request.json', self.root/'workbench.json'
+        dr.atomic_json(request, dict(schema=gui.REQUEST, kind='sensitivity-workbench', evidence=evidence))
+        def run(command):
+            return subprocess.run([sys.executable,'-E','-s',gui.__file__,command,'--request',str(request),
+                                   '--view',str(result)], capture_output=True)
+        built = run('build')
+        self.assertEqual(built.returncode, 0, built.stderr)
+        self.assertEqual(run('verify').returncode, 0)
+        envelope = collection.read_json(result)
+        payload = envelope['payload']
+        first, second = payload['outputs']
+        self.assertEqual(first['comparison'][1]['ranks'], {'morris':1,'sobol':1})
+        self.assertEqual(first['comparison'][0]['absolute_rank_gap'], 0)
+        self.assertEqual(first['methods']['morris']['unit'], 'Pa')
+        self.assertEqual(first['methods']['sobol']['unit'], '1')
+        self.assertEqual(first['methods']['morris']['prefix_history'], [])
+        self.assertEqual(first['methods']['sobol']['interval_status'], 'exploratory_small_sample')
+        self.assertEqual(first['methods']['sobol']['ranking'][1]['interval'], [2/9,2/9])
+        self.assertEqual(second['methods']['sobol']['ranking'][0]['reference'], 4.5)
+        with self.assertRaisesRegex(ValueError, 'aliases evidence'):
+            gui.build(request, self.root/'sobol'/'rows.json')
+        first['comparison'][0]['ranks']['sobol'] = 99
+        rehash(payload,'view_sha256')
+        rehash(envelope,'envelope_sha256')
+        dr.atomic_json(result,envelope)
+        self.assertNotEqual(run('verify').returncode,0)
+        sample['outputs'][0]['prefixes'][0]['count'] = 999
+        rehash(sample,'sampling_sha256')
+        dr.atomic_json(self.root/'sobol'/'sampling.json', sample)
+        with self.assertRaisesRegex(ValueError,'recomputed evidence'):
+            gui.build(request,result)
+
+    def test_workbench_identity_and_recursion(self):
+        request = self.root/'request.json'
+        dr.atomic_json(request,dict(schema=gui.REQUEST,kind='sensitivity-workbench',
+                                    evidence={'sobol':'request.json'}))
+        with self.assertRaisesRegex(ValueError,'sensitivity child'):
+            gui.build(request,self.root/'output.json')
+        sobol = view.build(*self.args)
+        with self.assertRaisesRegex(ValueError,'method mismatch'):
+            workbench.build({'morris':sobol})
+        points = [[0,0],[2/3,0],[2/3,2/3],[1,1],[1,1/3],[1/3,1/3]]
+        morris = view.build(*fixture(self.binary,self.args[0],'morris',points,
+                                     [[x+2*y,3*x-y] for x,y in points],4))
+        for field in ('evaluation_sha256','space_sha256','response_unit'):
+            other = copy.deepcopy(morris)
+            if field == 'response_unit':
+                other['outputs'][0][field] = 'kPa'
+            else:
+                other['source'][field] = '0'*64
+            rehash(other,'view_sha256')
+            with self.assertRaisesRegex(ValueError,'incompatible'):
+                workbench.build({'sobol':sobol,'morris':other})
+
+    def test_workbench_ties_and_prefix_gaps(self):
+        self.assertEqual(workbench.ranks([1,2,2,-1]), [3,1,1,4])
+        output = view.build(*self.args)['outputs'][0]
+        output['prefixes'] = [{'count':i, 'estimate':{'total':v} if v else None,
+                               'max_scaled_change':None}
+                              for i,v in enumerate(([1,2],[2,1],None,[3,2]),2)]
+        history = workbench.panel('sobol', output)['prefix_history']
+        self.assertEqual([x['max_rank_shift'] for x in history], [None,1,None,None])
+        self.assertIsNone(history[2]['ranks'])
 
     def test_no_sampling_preserves_nonclipped_indices_and_units(self):
         with patch.object(dr, 'native', side_effect=AssertionError('native call')):
@@ -153,6 +239,11 @@ class Tests(unittest.TestCase):
             s=uncertainty.report(space,m,p,parts,r,replicates=100,seed=9)
             with patch.object(dr,'native',side_effect=AssertionError('native call')):
                 a=view.build(space,m,p,iter(parts),r,s)
+            panel = workbench.build({method:a})['outputs'][0]
+            self.assertIsNone(panel['comparison'][0]['absolute_rank_gap'])
+            history = panel['methods'][method]['prefix_history']
+            self.assertEqual(history[-1]['count'], count)
+            self.assertEqual(history[-1]['ranks'], [2,1])
             self.assertEqual(a['design']['base_count'],count)
             self.assertEqual(a['outputs'][0]['interval_status'],'estimated')
             if method=='morris': self.assertAlmostEqual(a['outputs'][0]['series'][0]['values'][1]['reference'],-3.)

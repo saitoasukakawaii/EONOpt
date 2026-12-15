@@ -111,3 +111,48 @@ and 44 inverse evaluations) and the analytic 2x2 covariance/condition
 comparison. No native solver was invoked in this replay. See
 `docs/evidence/eopt-160b-archived-views.json` for the artifact and source
 identities. Full exact-head CTest/installation/facade coverage is pending.
+
+## EOPT-162C — sensitivity workbench for desktop clients
+
+A client can discover sensitivity-workbench through capabilities. Create a
+request referencing one or two ordinary sensitivity **request** files. Each
+child resolves paths relative to its own directory. Build and verify use
+the same gui_view.py commands as above and re-audit the original evidence.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"sensitivity-workbench",
+     "evidence":{"sobol":"sobol/request.json","morris":"morris/request.json"}}
+
+Omit either key for a single method. Paired requests must have identical
+parameter-space and evaluation digests, matching parameter definitions,
+and the same response names, units and order. Different sample counts are
+allowed. The method labels must match the designs.
+
+The eonopt.sensitivity-workbench.v1 payload supports these displays:
+
+- Use outputs[].methods[method].ranking for a descending importance table.
+  The score is the audited reference total effect for Sobol or mean absolute
+  elementary effect for Morris. Exact ties share a competition rank (1, 1, 3)
+  and keep parameter order. Preserve the reported unit and raw estimates.
+- Use outputs[].comparison for side-by-side parameter ranks. The absolute
+  rank gap is null for one method. The two score scales are incompatible.
+  Do not interpret a rank gap as a statistical significance test.
+- Use series for all original statistics, including native values. With a
+  child sampling report, use interval_status and sources[method].sampling
+  for the pointwise percentile interval label and confidence level. Keep
+  missing intervals null and surface degenerate or small-sample warnings.
+- Plot prefix_history against count (paired base rows or full trajectories).
+  Scores and ranks follow payload.parameters order. max_rank_shift is the
+  largest absolute rank change since the previous valid adjacent prefix.
+  Invalid prefixes break the chain. max_scaled_change covers all statistics
+  of that output. These diagnostics cannot establish convergence.
+
+For an already audited Slurm study, the following read-only command checks
+the audit marker and returns a single-method workbench envelope. Sampling
+runs locally on the existing responses. Omit all sampling flags for a
+ranking without intervals. Optional repeated --prefix-count values must
+increase and end at the full base count.
+
+    python slurm_study.py workbench --study study.json --evidence-dir evidence --replicates 400 --seed 0 --confidence 0.95
+
+Retain the original audit marker. Sampling derives a new child view digest
+while preserving the original delivery and numerical audit identities.
