@@ -86,3 +86,46 @@ A real manufactured local worker and native Morris design exercise the
 same GUI path, including failure, retry, stale actions, budget and
 zero-dispatch finalization/verification in the persistent task CTest.
 This is a backend protocol, not actual browser wiring or Slurm support.
+
+## EOPT-162B2 — Slurm sensitivity tasks
+
+Initialize one interval with slurm_sensitivity.py init as documented in
+slurm_sensitivity.md. Register the existing campaign on the login host
+using a descriptor outside the campaign and shard directories.
+
+    {"schema":"eonopt.gui-task-descriptor.v1","kind":"slurm-sensitivity",
+     "task_id":"study-0","root":"/shared/campaign-0",
+     "manifest":"/shared/design.json","plan":"/shared/plan.json",
+     "shards_dir":"/shared/shards","max_task_attempts":150,
+     "retry_states":["FAILED","NODE_FAIL"],
+     "approval_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}
+
+Run the following command and review the frozen campaign, allocation,
+attempt cap and retry filters. Replace the placeholder with the returned
+approval_sha256. An empty retry_states list disables retries.
+
+    python gui_task.py slurm-approval --descriptor /shared/task.json
+    python gui_task.py status --descriptor /shared/task.json
+    python gui_task.py action --descriptor /shared/task.json --action submit --expected-status-sha256 STATUS_DIGEST
+
+Review preview.tasks and budget before each submit or retry. Always use
+allowed_actions and the latest status_sha256. A retry selects all eligible
+indices matching the approved states. One attempted array index consumes
+one reservation even when it maps to multiple design rows. An existing
+accepted row blocks the whole proposed selection. Use a fresh interval
+for remaining work. Keep one writer per campaign and collection.
+
+Poll status for jobs and progress.tasks. Slurm runs asynchronously.
+If refresh_required is true, retain scheduler_report and refresh status
+when accounting recovers. Never resubmit on a missing reply. For a single
+pending intent, identify its job in Slurm and use the action below.
+The controller verifies the job name and array membership through sacct.
+
+    python gui_task.py action --descriptor /shared/task.json --action reconcile --job-id 12345 --expected-status-sha256 STATUS_DIGEST
+
+Use action harvest to import verified receipts, including partial results.
+Repeated harvest checks conflicts and publishes only missing rows. The
+verified phase refers to this interval. Check progress.collection_complete
+separately and use the sensitivity delivery and audit workflow for statistics.
+The GUI adapter requires trusted local inputs and scheduler access. It
+does not run a background polling service or submit automatically.

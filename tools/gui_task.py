@@ -1,4 +1,4 @@
-"""Unified, explicitly approved local optimization task protocol.
+"""Unified, explicitly approved optimization task protocol.
 
 Trusted operator descriptor; not a network service or arbitrary executable
 intake. Existing numerical and audit controllers retain their own locks and
@@ -10,9 +10,11 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import subprocess
 
 import gui_inverse_plan as planner
 import gui_view as gui
+import gui_slurm_task as cluster
 import inverse_task as external
 import inverse_task_view as external_view
 import native_periodic_task as native
@@ -23,11 +25,12 @@ STATUS='eonopt.gui-task-status.v1'
 RESULT='eonopt.gui-task-result.v1'
 COMMON={'schema','kind','task_id','root','approval_sha256'}
 KINDS={
+    cluster.KIND:{'manifest','plan','shards_dir','max_task_attempts','retry_states'},
     'inverse-task':{'config','request','problem','max_total_model_callbacks'},
     'native-periodic':{'request','runner','timeout_seconds','max_total_model_callbacks'},
     'local-sensitivity':{'config','max_total_row_requests'},
 }
-ACTIONS=('prepare','run','retry','recover-audit','verify','view','run-batch','finalize')
+ACTIONS=('prepare','run','retry','recover-audit','verify','view','run-batch','finalize','submit','harvest','reconcile')
 
 
 def require(ok,msg):
@@ -63,9 +66,10 @@ def descriptor(path):
     require(isinstance(d['task_id'],str) and re.fullmatch(r'[A-Za-z0-9_-]{1,48}',d['task_id']) and
             approved_hash(d['approval_sha256']),'invalid task ID or approval digest')
     kind=d['kind']
-    cap=d['max_total_row_requests' if kind=='local-sensitivity' else 'max_total_model_callbacks']
+    cap=d[{cluster.KIND:'max_task_attempts','local-sensitivity':'max_total_row_requests'}
+          .get(kind,'max_total_model_callbacks')]
     require(type(cap) is int and 0<cap<=100000000,'invalid explicit task budget cap')
-    file_keys={'inverse-task':('config','request','problem'),
+    file_keys={cluster.KIND:('manifest','plan'),'inverse-task':('config','request','problem'),
                'native-periodic':('request','runner'),
                'local-sensitivity':('config',)}[kind]
     files={k:local_path(d[k]) for k in file_keys}
@@ -81,6 +85,8 @@ def descriptor(path):
         require(all(type(x) is int and x>0 for x in budgets) and sum(budgets)==cap,
                 'native single-attempt cap must equal request budgets')
     value=dict(d,**files,root=root,descriptor_path=path,descriptor_sha256=before)
+    if kind==cluster.KIND:
+        cluster.register(value)
     if kind=='local-sensitivity':
         config_sha=external.sha(files['config'])
         cfg=gui.read(files['config'],gui.REQUEST_LIMIT)
@@ -227,6 +233,11 @@ def sensitivity_snapshot(d,own_lock=False):
 
 
 def snapshot(d,own_lock=False):
+    if d['kind']==cluster.KIND:
+        unchanged(d)
+        value=cluster.snapshot(d,not own_lock and lock_path(d).exists(),STATUS)
+        unchanged(d)
+        return value
     if d['kind']=='local-sensitivity':
         return sensitivity_snapshot(d,own_lock)
     unchanged(d)
@@ -315,7 +326,9 @@ def operate_sensitivity(d,action,before,index):
     return result
 
 
-def operate(path,action,expected_status_sha256,index=None):
+def operate(path,action,expected_status_sha256,index=None,job_id=None):
+    require((action=='reconcile' and isinstance(job_id,str) and re.fullmatch(r'[0-9]+',job_id))
+            or (action!='reconcile' and job_id is None),'job ID required only for reconciliation')
     require(action in ACTIONS and approved_hash(expected_status_sha256) and
             ((action=='run-batch' and type(index) is int and index>=0) or
              (action!='run-batch' and index is None)),'invalid action, batch index or status approval')
@@ -324,6 +337,18 @@ def operate(path,action,expected_status_sha256,index=None):
         before=snapshot(d,own_lock=True)
         require(before['status_sha256']==expected_status_sha256,'stale task status; refresh before action')
         require(action in before['allowed_actions'],'task status or reservation blocks requested action')
+        if d['kind']==cluster.KIND:
+            report=cluster.operate(d,action,before,job_id)
+            try:
+                after=snapshot(d,own_lock=True)
+            except (OSError,subprocess.SubprocessError):
+                # Preserve the durable job receipt when accounting is unavailable.
+                after=None
+            result=external.seal({'schema':RESULT,'action':action,'status':after,
+                                  'refresh_required':after is None,
+                                  'view':None,'scheduler_report':report},'result_sha256')
+            require(len(gui.canonical(result))+1<=gui.VIEW_LIMIT,'GUI task response byte limit')
+            return result
         if d['kind']=='local-sensitivity':
             return operate_sensitivity(d,action,before,index)
         root=d['root'];kind=d['kind'];payload=None
@@ -369,7 +394,8 @@ def capabilities():
             'kinds':sorted(KINDS),'actions':list(ACTIONS),'trusted_local_only':True,
             'native_retry_in_same_root':False,'supports_background_execution':False,
             'budget_units':{'inverse-task':'model_callbacks','native-periodic':'model_callbacks',
-                            'local-sensitivity':'row_requests'},
+                            'local-sensitivity':'row_requests',cluster.KIND:'array_task_attempts'},
+            'scheduler_kinds':[cluster.KIND],'job_id_required_for':['reconcile'],
             'batch_index_required_for':['run-batch']}
 
 
@@ -377,14 +403,25 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('capabilities')
+    s=sub.add_parser('slurm-approval');s.add_argument('--descriptor',type=Path,required=True)
     s=sub.add_parser('status');s.add_argument('--descriptor',type=Path,required=True)
     s=sub.add_parser('action');s.add_argument('--descriptor',type=Path,required=True)
     s.add_argument('--action',choices=ACTIONS,required=True)
     s.add_argument('--expected-status-sha256',required=True)
     s.add_argument('--batch-index',type=int)
+    s.add_argument('--job-id')
     a=parser.parse_args()
     try:
-        value=capabilities() if a.command=='capabilities' else status(a.descriptor) if a.command=='status' else operate(a.descriptor,a.action,a.expected_status_sha256,a.batch_index)
+        if a.command=='slurm-approval':
+            d=descriptor(a.descriptor)
+            require(d['kind']==cluster.KIND,'Slurm descriptor required')
+            value=cluster.approval(d)
+        elif a.command=='capabilities':
+            value=capabilities()
+        elif a.command=='status':
+            value=status(a.descriptor)
+        else:
+            value=operate(a.descriptor,a.action,a.expected_status_sha256,a.batch_index,a.job_id)
         print(gui.canonical(value).decode('ascii'))
     except Exception as exc:
         parser.exit(1,f'error: {exc}\n')
