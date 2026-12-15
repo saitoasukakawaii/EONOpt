@@ -328,3 +328,50 @@ or four edge crossings are reported by their lower-left indices in
 incomplete_cells or ambiguous_cells. Leave these gaps open when rendering.
 A component touching the grid edge may extend beyond the sampled region.
 These diagnostics do not assign a confidence level to the supplied cutoff.
+
+## EOPT-166 — Slurm arrays for multi-start profiles
+
+Use the same profile_likelihood.py preview and approved plan digest described
+above. Choose a new directory on a shared filesystem with atomic mkdir and
+rename. Prepare and script do not submit jobs. Run the commands below on
+the login host with a stable absolute installation and working directory.
+
+    python profile_array.py prepare --problem problem.json --request profile-request.json --root array-run --expected-plan-sha256 DIGEST
+    python profile_array.py status --root array-run
+    python profile_array.py script --root array-run --expected-status-sha256 STATUS_DIGEST --workers 2 > profile.sh
+    sbatch profile.sh
+
+Use the latest status_sha256 in place of STATUS_DIGEST. Review the generated
+script before submission. The worker count limits simultaneous array tasks
+and must be between one and the number pending. Supply site-specific time,
+memory, account and partition flags to sbatch as needed. Check the site's
+maximum array index and size. Each task runs one single-process training
+fit with CPUs set to the largest declared training thread count. Launcher
+specifications are rejected. Python, model inputs and executables must
+resolve at the same absolute paths on every node. Preserve the declared
+environment and original working directory when using relative model paths.
+
+The first slots fit the baseline, one per requested start. Each grid point
+then receives one slot per distinct projected start, in the same order as
+the sequential controller. A per-slot lock protects publication. Separate
+per-request locks allow different slots to share deterministic evaluations.
+Successful receipts are reused. Never steal a lock or remove an attempt
+to force redispatch. A missing success receipt after an attempt requires
+operator inspection.
+
+Status reports filesystem checkpoints, not scheduler state. Pending slots
+can include queued jobs. Reconcile the original job IDs with Slurm before
+generating a replacement script. Once workers have stopped, refresh status
+and regenerate the script for only the pending indices. A completed slot
+returns its checkpoint on repeat invocation. The callback budget counts
+logical training callbacks in the fits, not scheduler attempts or node hours.
+
+After all slots complete, refresh status and finalize on the login host.
+
+    python profile_array.py finalize --root array-run --expected-status-sha256 STATUS_DIGEST
+    python profile_likelihood.py verify --root array-run
+
+Finalize performs the sequential optimizer replay using only saved raw
+receipts. Every trial and callback count must agree before profile.json
+is published. The standard profile-likelihood and profile-regions GUI
+requests both accept the resulting array-run directory.
