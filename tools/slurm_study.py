@@ -12,6 +12,8 @@ import sensitivity_reference as reference
 import collect_design_responses as collection
 import design_receipts as dr
 import sensitivity_batches as batches
+import sensitivity_delivery as delivery
+import sensitivity_view
 
 require = dr.require
 SCHEMA = 'eonopt.slurm-study.v1'
@@ -130,15 +132,118 @@ def operate(path, action, expected, task_id=None):
                                    'analysis': analysis}, 'result_sha256')
 
 
+def evidence_source(path, study):
+    members, manifest, plan, space, _, config_sha = study
+    require(dr.file_digest(Path(path)) == config_sha, 'study configuration changed')
+    folder = members[0]['shards_dir']
+    require(not (folder / '.local-execution.lock').exists(), 'collection locked')
+    progress, responses = collected(folder, manifest, plan)
+    require(progress['complete'], 'incomplete study responses')
+    values = {r['id']: r['values'] for r in responses['rows']}
+    ledgers = []
+    for d in members:
+        task.unchanged(d)
+        root = d['root']
+        ledger = collection.read_json(root / 'manifest.json')
+        binding = collection.read_json(root / 'binding.json')
+        require(ledger['sensitivity_binding_sha256'] == dr.file_digest(root / 'binding.json'),
+                'study binding changed')
+        row_hashes = []
+        for index, group in enumerate(binding['groups']):
+            row = collection.read_json(root / 'rows' / f'{index}.json')
+            receipt = row['receipt']
+            require(row['campaign'] == ledger['id'] and receipt['key'] == group['key'] and
+                    all(dr.canonical(values[k]) == dr.canonical(receipt['responses'])
+                        for k in group['row_ids']), 'study response conflicts with worker receipt')
+            row_hashes.append(gui.digest(row))
+        ledgers.append({'task_id': d['task_id'], 'descriptor_sha256': d['descriptor_sha256'],
+                        'ledger_sha256': gui.digest(ledger), 'rows_sha256': gui.digest(row_hashes)})
+    source = {'study_sha256': config_sha, 'members': ledgers,
+              'collection_sha256': plan['collection_sha256'],
+              'responses_sha256': progress['responses_sha256']}
+    return source, [{'schema': 'eonopt.response-shard.v1',
+                     'collection_sha256': plan['collection_sha256'], 'rows': responses['rows']}]
+
+
+def evidence(path, directory, action, expected=None, cli=None):
+    """Publish a recoverable native reduction and independently replay its audit."""
+    writing = action == 'finalize'
+    require(action in ('finalize', 'verify', 'view') and
+            (task.approved_hash(expected) if writing else expected is None and cli is None),
+            'finalize requires status approval; verify/view take no CLI or approval')
+    directory = Path(directory)
+    require(not directory.is_symlink(), 'symlink evidence directory')
+    directory = directory.resolve()
+    with opened(path) as study:
+        members, manifest, plan, space, _, _ = study
+        roots = [d['root'] for d in members] + [members[0]['shards_dir']]
+        require(all(directory != r and r not in directory.parents and directory not in r.parents
+                    for r in roots), 'use a separate study evidence directory')
+        checkpoint = directory / 'reduction.json'
+        marker = directory / 'audited.json'
+        require(not checkpoint.is_symlink() and not marker.is_symlink(), 'symlink evidence file')
+        if writing:
+            before = snapshot(*study)
+            require(before['status_sha256'] == expected, 'stale study status')
+            require(not before['uncertain_submission'] and
+                    all(s['status'] == 'verified' for s in before['members']),
+                    'all intervals must be verified with no uncertain submission')
+        source, shards = evidence_source(path, study)
+        if writing:
+            require(before['collection']['responses_sha256'] == source['responses_sha256'] and
+                    all(s['state_sha256'] == m['ledger_sha256']
+                        for s, m in zip(before['members'], source['members'])),
+                    'response collection changed after approval')
+        if cli is not None:
+            cli = Path(cli).resolve(strict=True)
+            require(dr.file_digest(cli) == manifest['cli_sha256'], 'native CLI identity mismatch')
+        if checkpoint.exists() or not writing:
+            saved = collection.read_json(checkpoint)
+            require(isinstance(saved, dict) and set(saved) == {'source', 'schema', 'delivery'} and
+                    saved['source'] == source and saved['schema'] ==
+                    'eonopt.study-reduction.v1', 'study evidence source mismatch')
+            receipt = saved['delivery']
+        else:
+            require(not marker.exists(), 'audited study missing reduction')
+            require(cli is not None, 'native CLI required for first reduction')
+            receipt = delivery.finalize(cli, space, manifest, plan, shards)
+            saved = {'schema': 'eonopt.study-reduction.v1', 'source': source, 'delivery': receipt}
+            require(evidence_source(path, study)[0] == source, 'study changed during reduction')
+            directory.mkdir(exist_ok=True)
+            batches.publish_shard(checkpoint, saved)
+        # This rebuilds the reference independently of the native program.
+        view = gui.envelope('sensitivity', sensitivity_view.build(space, manifest, plan, shards, receipt))
+        report = external.seal({'schema': 'eonopt.study-audit.v1', 'source': source,
+                                'reduction_sha256': gui.digest(saved),
+                                'audit_sha256': view['payload']['source']['audit_sha256'],
+                                'envelope_sha256': view['envelope_sha256']}, 'report_sha256')
+        require(evidence_source(path, study)[0] == source and
+                dr.canonical(collection.read_json(checkpoint)) == dr.canonical(saved),
+                'study evidence changed during audit')
+        if writing:
+            batches.publish_shard(marker, report)
+        else:
+            require(marker.is_file() and dr.canonical(collection.read_json(marker)) == dr.canonical(report),
+                    'missing or mismatched study audit')
+        return view if action == 'view' else report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['status', 'submit', 'retry', 'harvest-all'])
+    parser.add_argument('action', choices=['status', 'submit', 'retry', 'harvest-all', 'finalize', 'verify', 'view'])
     parser.add_argument('--study', type=Path, required=True)
     parser.add_argument('--task-id')
     parser.add_argument('--expected-status-sha256')
+    parser.add_argument('--evidence-dir', type=Path)
+    parser.add_argument('--cli', type=Path)
     args = parser.parse_args()
     try:
-        if args.action == 'status':
+        audit = args.action in ('finalize', 'verify', 'view')
+        require(audit or (args.evidence_dir is None and args.cli is None), 'unexpected evidence options')
+        if audit:
+            require(args.evidence_dir is not None and args.task_id is None, 'study evidence directory required')
+            value = evidence(args.study, args.evidence_dir, args.action, args.expected_status_sha256, args.cli)
+        elif args.action == 'status':
             require(args.task_id is None and args.expected_status_sha256 is None,
                     'status accepts only --study')
             value = status(args.study)

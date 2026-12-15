@@ -135,3 +135,32 @@ automatically reconstructs Morris or Sobol statistics from ordered rows
 in output order, with the response digest. This is a reference estimate.
 Use sensitivity_delivery.py and the independent audit for native release
 evidence. No automatic retry, polling service or physical replay is started.
+
+## EOPT-162B4 — recoverable native reduction and independent audit
+
+After harvest-all, refresh status. Finalization requires complete responses,
+verified receipts for every registered interval and no pending submission.
+Use a separate evidence directory with an existing parent on a filesystem
+supporting hard links. Point --cli at the exact executable used for the design.
+
+    python tools/slurm_study.py finalize --study study.json --expected-status-sha256 TOKEN --cli /opt/eonopt/bin/eonopt_cli --evidence-dir evidence
+    python tools/slurm_study.py verify --study study.json --evidence-dir evidence
+    python tools/slurm_study.py view --study study.json --evidence-dir evidence
+
+Finalization validates the accepted rows against the registered workers,
+regenerates the native design and reduces its ordered responses. It publishes
+reduction.json before the independent numerical check. Treat that file as
+a checkpoint only. If interrupted after publication, refresh status and
+repeat finalize with the fresh token and the same directory. Omit --cli
+to require reuse of the checkpoint. A mismatch stops recovery without
+overwriting existing files. Use a new directory for a changed study.
+
+Only a passing check publishes audited.json. Both verify and view rebuild
+the independent estimates, compare all evidence digests and require that
+marker. They need the original study, descriptors, campaign ledgers, binding
+files, row receipts, space, design, plan and shards. No scheduler access,
+native executable or physical worker is needed for these two commands.
+View emits the existing sensitivity GUI envelope including native and
+reference values for each statistic. These checks cover numerical agreement
+on supplied responses. They do not certify model accuracy, convergence or
+execution authenticity. Keep the original raw runs for provenance review.

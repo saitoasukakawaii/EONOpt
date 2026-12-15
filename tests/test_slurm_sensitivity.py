@@ -18,6 +18,11 @@ import slurm_sensitivity as slurm
 import gui_task as facade
 import slurm_study as study
 
+CLI = None
+if __name__ == '__main__' and sys.argv[1:2] == ['--cli']:
+    CLI = Path(sys.argv[2]).resolve(strict=True)
+    del sys.argv[1:3]
+
 SPACE = b'x 0 1 linear\ny 0 1 linear\n'
 OUTPUTS = [{'name': 'pressure', 'unit': 'Pa'}, {'name': 'flow', 'unit': 'm3/s'}]
 WORKER = """import json
@@ -113,13 +118,16 @@ class SlurmSensitivityTests(unittest.TestCase):
                          [[x-2*y, -3*x+4*y] for x, y in self.m['points']])
         self.assertEqual(len(list((self.root / 'runs').glob('*/attempt-*'))), 4)
 
-    def make_study(self, cap=6, overlap=False, sobol=False):
+    def make_study(self, cap=6, overlap=False, sobol=False, native=False):
         points = [[0, 0], [2/3, 0], [2/3, 2/3], [1, 1], [1, 1/3], [1/3, 1/3]]
         if sobol:
             points = [[0, 0], [1, 1], [1, 0], [0, 1], [1, 0], [0, 1], [0, 0], [1, 1]]
         with patch.object(dr, 'native', return_value=points):
             self.m = dr.create_manifest(self.path / 'fixture', SPACE, 'sobol' if sobol else 'morris',
                                         2, 7, None if sobol else 4)
+        if native:
+            self.m = dr.create_manifest(CLI, SPACE, 'sobol' if sobol else 'morris',
+                                        2, 17, None if sobol else 4)
         digest, _, _ = local.evaluation_identity(self.spec, self.m)
         self.p = c.make_plan(self.m, OUTPUTS, digest)
         design, plan = self.path / 'design.json', self.path / 'plan.json'
@@ -213,6 +221,61 @@ class SlurmSensitivityTests(unittest.TestCase):
         indices = result['analysis']['indices'][0]
         self.assertAlmostEqual(indices['variance'], 1.25)
         self.assertEqual(indices['total'], [0.4, 0.0])
+
+    def complete_native(self, sobol):
+        self.make_study(cap=8, sobol=sobol, native=True)
+        self.out = self.path / 'evidence'
+        old = study.status(self.study)['status_sha256']
+        with self.assertRaisesRegex(ValueError, 'verified'):
+            study.evidence(self.study, self.out, 'finalize', old, CLI)
+        for root in self.roots:
+            for index in range(campaign.load(root)[0]['count']):
+                campaign.worker(root, index)
+        study.operate(self.study, 'harvest-all', study.status(self.study)['status_sha256'])
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            study.evidence(self.study, self.out, 'finalize', old, CLI)
+        return study.status(self.study)['status_sha256']
+
+    @unittest.skipUnless(CLI, 'native CLI required')
+    def test_study_native_resume_and_view(self):
+        token = self.complete_native(False)
+        with patch.object(study.sensitivity_view, 'build', side_effect=RuntimeError('interrupted')):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                study.evidence(self.study, self.out, 'finalize', token, CLI)
+        self.assertTrue((self.out / 'reduction.json').exists())
+        self.assertFalse((self.out / 'audited.json').exists())
+        with patch.object(dr, 'native', side_effect=AssertionError('repeated native call')):
+            with self.assertRaisesRegex(ValueError, 'missing or mismatched'):
+                study.evidence(self.study, self.out, 'verify')
+            report = study.evidence(self.study, self.out, 'finalize', token)
+            with patch.object(campaign, 'status', side_effect=AssertionError('scheduler queried')):
+                self.assertEqual(study.evidence(self.study, self.out, 'verify'), report)
+                view = study.evidence(self.study, self.out, 'view')
+                self.assertEqual(view['envelope_sha256'], report['envelope_sha256'])
+                self.assertEqual(view['payload']['design']['method'], 'morris')
+        self.assertEqual(study.status(self.study)['status_sha256'], token)
+        dr.atomic_json(self.out / 'audited.json', dict(report, audit_sha256='0'*64))
+        with self.assertRaisesRegex(ValueError, 'mismatched'):
+            study.evidence(self.study, self.out, 'view')
+
+    @unittest.skipUnless(CLI, 'native CLI required')
+    def test_study_sobol_evidence_cli(self):
+        token = self.complete_native(True)
+        args = ['--study', str(self.study), '--evidence-dir', str(self.out)]
+        cmd = [sys.executable, study.__file__]
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            study.evidence(self.study, self.out, 'finalize', token, self.path / 'fixture')
+        report = json.loads(subprocess.check_output(cmd + ['finalize'] + args +
+                            ['--cli', str(CLI), '--expected-status-sha256', token]))
+        self.assertEqual(json.loads(subprocess.check_output(cmd + ['verify'] + args)), report)
+        view = json.loads(subprocess.check_output(cmd + ['view'] + args))
+        self.assertEqual(view['payload']['design']['method'], 'sobol')
+        shard = next(self.folder.glob('*.json'))
+        modified = c.read_json(shard)
+        modified['rows'][0]['values'][0] += 1
+        dr.atomic_json(shard, modified)
+        with self.assertRaisesRegex(ValueError, 'conflicts'):
+            study.evidence(self.study, self.out, 'verify')
 
     def gui_fixture(self, limit=6):
         self.initialize()
