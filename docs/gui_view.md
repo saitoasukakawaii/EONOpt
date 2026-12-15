@@ -375,3 +375,38 @@ Finalize performs the sequential optimizer replay using only saved raw
 receipts. Every trial and callback count must agree before profile.json
 is published. The standard profile-likelihood and profile-regions GUI
 requests both accept the resulting array-run directory.
+
+## EOPT-167 — adaptive joint profile contours
+
+Use an existing two-axis profile with a valid baseline. Supply separate
+positive widths for the first and second physical axes in axis_order,
+which follows the original parameter order. Preview replays the parent
+from receipts and reports the first round size, the worst-case callbacks
+per new point, and the point limit. Review these before running.
+
+    python profile_regions.py preview --parent profile-run --tolerance 0.05 --y-tolerance 0.01 --rounds 4 --max-model-callbacks 5000
+    python profile_regions.py run --parent profile-run --tolerance 0.05 --y-tolerance 0.01 --rounds 4 --max-model-callbacks 5000 --expected-plan-sha256 DIGEST --root joint-refined
+
+Each round finds resolved cells whose corners lie on both sides of the
+cutoff. It bisects each selected axis interval wider than the requested
+width, extending the new grid lines across the rectangle so neighboring
+cells share edges. Each new intersection is fitted once using all distinct
+projected starts. Existing points are retained. Global grid lines may also
+add points away from the boundary. This procedure can miss features inside
+cells with uniform corner classifications.
+
+The first round must fit the callback cap and the 4096 conditional-fit
+limit. Later rounds stop before exceeding either limit, reserving the full
+per-point cost even when evaluations hit the cache. Inspect region.rounds,
+stop_reason, remaining_mixed_cells and next_round_points. A width target
+only applies to resolved crossing cells. Inspect incomplete_cells and
+ambiguous_cells separately. No error bound on the true contour is inferred.
+
+Use the profile-regions GUI request with root set to joint-refined to replay
+the refinement without dispatch. Keep the parent and its original runtime.
+Both coarse and refined joint views expose region.paths. Vertices use
+physical coordinates. Closed paths repeat the first vertex. Chains stop
+at gaps or branch_vertices, and nearby distinct endpoints remain separate.
+Do not join open paths to draw a filled confidence region. Existing
+one-dimensional EOPT-165 results remain readable under their original
+source digests. New execution requires a current preview.
