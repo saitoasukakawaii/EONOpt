@@ -201,25 +201,36 @@ def status(root, query=subprocess.check_output):
         rows.append({"index": index, "state": state})
     return {"uncertain_submission": uncertain, "rows": rows}
 
-def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.check_output,
-           retry_states=None):
+def validate_retry(retry, retry_states):
     if retry_states is not None:
         if (not retry or not isinstance(retry_states, (list, tuple, set, frozenset)) or
                 not retry_states or any(not isinstance(s, str) or s not in TERMINAL for s in retry_states)):
             raise ValueError("explicit retry states must be known terminal states")
-        retry_states = set(retry_states)
+
+
+def submission_indices(m, current, retry, retry_states):
+    validate_retry(retry, retry_states)
+    if current["uncertain_submission"]:
+        raise RuntimeError("submission outcome uncertain; reconcile scheduler manually, never blindly resubmit")
+    if not retry and m["submissions"]:
+        raise RuntimeError("campaign already submitted; use retry")
+    if retry_states is None:
+        indices = [row["index"] for row in current["rows"] if row["state"] == "UNSUBMITTED" or (retry and row["state"] in TERMINAL)]
+    else:
+        indices = [row["index"] for row in current["rows"] if row["state"] in retry_states]
+    return indices
+
+
+def submit(root, retry=False, query=subprocess.check_output, execute=subprocess.check_output,
+           retry_states=None, before_intent=None):
+    validate_retry(retry, retry_states)
     root = Path(root).resolve()
     with exclusive(root):
         m, spec, points = load(root)
         current = status(root, query)
-        if current["uncertain_submission"]:
-            raise RuntimeError("submission outcome uncertain; reconcile scheduler manually, never blindly resubmit")
-        if not retry and m["submissions"]:
-            raise RuntimeError("campaign already submitted; use retry")
-        if retry_states is None:
-            indices = [row["index"] for row in current["rows"] if row["state"] == "UNSUBMITTED" or (retry and row["state"] in TERMINAL)]
-        else:
-            indices = [row["index"] for row in current["rows"] if row["state"] in retry_states]
+        indices = submission_indices(m, current, retry, retry_states)
+        if before_intent is not None:
+            before_intent(m, current, tuple(indices))
         if not indices:
             return {"submitted": False, "status": current}
         # Unique submission intent is durable before sbatch. On ambiguous errors
