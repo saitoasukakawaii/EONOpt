@@ -19,6 +19,19 @@ See [execution contracts](docs/execution.md) and [acceptance ledger](docs/roadma
 
 Keep large solver results on the compute server. Reuse previously accepted solver benchmarks when inputs, code and environment are unchanged.
 
+### Compare profile likelihood cutoffs (EOPT-168)
+
+Inspect how sampled intervals and joint contours merge or reach the grid
+boundary as the Δχ² cutoff changes. The [profile sweep](docs/gui_view.md#eopt-168--profile-cutoff-sweeps)
+replays existing evaluation receipts once per view without launching a solver.
+Export a standalone HTML report and switch cutoffs offline.
+
+To try it from the checkout, run the small synthetic double-well example
+with Python 3.10+ and open the resulting `report.html` in each new directory.
+
+    python examples/profile_sweep_demo.py curve-demo
+    python examples/profile_sweep_demo.py joint-demo --joint
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

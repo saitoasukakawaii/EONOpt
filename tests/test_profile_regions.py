@@ -13,6 +13,7 @@ import inverse_task as task
 import profile_likelihood as profile
 import profile_regions as regions
 import profile_contours as contours
+import profile_sweep as sweep
 import test_profile_likelihood as fixtures
 import test_inverse_task_integration as inverse_fixture
 
@@ -169,11 +170,23 @@ class Regions(unittest.TestCase):
             self.assertEqual((parent/'profile.json').read_bytes(), original)
             with patch.object(profile.runner,'run',side_effect=AssertionError('unexpected model call')):
                 self.assertEqual(regions.build(child), result)
+                request = root/'sweep.json'
+                task.write(request, dict(schema=gui.REQUEST, kind='profile-sweep',
+                                         evidence={'root':'refined', 'cutoffs':[1, 5, 40]}))
+                with self.assertRaisesRegex(ValueError, 'aliases evidence'):
+                    gui.build(request, parent/'out.json')
+                data = gui.build(request, root/'view.json')['payload']
+                self.assertEqual(data['source']['refinement_sha256'], result['view_sha256'])
+                self.assertEqual(len(data['delta_chi2']), 9)
+                self.assertEqual(data['levels'][1]['paths'], result['region']['paths'])
+                self.assertEqual(data['levels'][2]['inside_count'], 9)
                 result['region']['paths'][0]['closed'] = True
                 result.pop('view_sha256')
                 task.write(child/'regions.json', task.seal(result,'view_sha256'))
                 with self.assertRaisesRegex(ValueError, 'region replay mismatch'):
                     regions.build(child)
+                with self.assertRaisesRegex(ValueError, 'region replay mismatch'):
+                    sweep.build(child, [5])
 
     def test_approved_cli_and_no_dispatch_view(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -206,6 +219,10 @@ class Regions(unittest.TestCase):
             task.write(req, dict(schema=gui.REQUEST, kind='profile-regions', evidence={'root':'refined'}))
             with patch.object(profile.runner,'run',side_effect=AssertionError('unexpected solver')):
                 self.assertEqual(gui.build(req,root/'view.json')['payload'], result)
+                data = sweep.build(child, [1., 4.])
+                self.assertEqual(data['levels'][1]['components'][0]['first'],
+                                 result['region']['components'][0]['first'])
+                self.assertEqual(data['axes'][0], [p['coordinates'][0] for p in result['region']['points']])
                 self.assertEqual(len(regions.build(parent)['region']['brackets']), 2)
                 # Legacy EOPT-165 checkpoints remain replayable, never executable approvals.
                 spec.pop('plan_sha256')

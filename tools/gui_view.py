@@ -15,6 +15,7 @@ VIEW_LIMIT = 64 * 1024 * 1024
 PROVIDERS = {
     'profile-likelihood': ('profile_likelihood', 'eonopt.profile-likelihood.v1'),
     'profile-regions': ('profile_regions', 'eonopt.profile-regions.v1'),
+    'profile-sweep': ('profile_sweep', 'eonopt.profile-sweep.v1'),
     'inverse-workbench': ('inverse_workbench', 'eonopt.inverse-workbench.v1'),
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
     'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
@@ -89,6 +90,13 @@ def resolve_request(request_path, output, *, sensitivity_only=False):
                       for method, child in evidence.items()}
     if kind == 'inverse-workbench' and set(evidence) == {'root'}:
         return kind, {'root': path(evidence['root'], True)}
+    if kind == 'profile-sweep':
+        require(set(evidence) == {'root', 'cutoffs'}, 'invalid profile sweep evidence fields')
+        root = path(evidence['root'], True)
+        if (root/'refinement.json').exists():
+            parent = read(root/'refinement.json', VIEW_LIMIT)['parent']
+            path(parent, True)  # also protect the original evidence directory
+        return kind, {'root': root, 'cutoffs': evidence['cutoffs']}
     if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
@@ -120,7 +128,7 @@ def audit_payload(kind, args):
                              for method, child in args.items()})
     if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
         return module.build(args['root'])
-    if kind in ('archived-inverse', 'inverse-workbench'):
+    if kind in ('archived-inverse', 'inverse-workbench', 'profile-sweep'):
         return module.build(**args)
     if kind == 'joint-periodic':
         return module.build(module.audit.bounded(args['summary']), module.audit.bounded(args['rows']))
@@ -152,7 +160,10 @@ def build(request, output):
 
 
 def publish(path, value):
-    data = canonical(value) + b'\n'
+    publish_bytes(path, canonical(value) + b'\n')
+
+
+def publish_bytes(path, data):
     require(len(data) <= VIEW_LIMIT, 'view byte limit')
     path = Path(path)
     fd, tmp = tempfile.mkstemp(prefix='.gui-view-', dir=path.parent)

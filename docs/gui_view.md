@@ -410,3 +410,60 @@ at gaps or branch_vertices, and nearby distinct endpoints remain separate.
 Do not join open paths to draw a filled confidence region. Existing
 one-dimensional EOPT-165 results remain readable under their original
 source digests. New execution requires a current preview.
+
+## EOPT-168 — profile cutoff sweeps
+
+Use one audited profile to compare several positive Δχ² thresholds. Save
+the following as `sweep.json` next to a completed `profile-run` directory.
+The root may also be a finalized batch or array, or a one- or two-axis
+refinement. Keep the original profile, model inputs and runtime available.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"profile-sweep",
+     "evidence":{"root":"profile-run","cutoffs":[0.5,1,2,4]}}
+
+Run the installed commands below from the tools directory, adjusting
+request and output paths as needed. Evidence paths are relative to the
+request file. Choose new output files outside all evidence directories.
+
+    python gui_view.py build --request sweep.json --view sweep-view.json
+    python gui_view.py verify --request sweep.json --view sweep-view.json
+    python profile_report.py --request sweep.json --view sweep-view.json --html sweep.html
+
+Each command replays the profile and any refinement once using saved
+receipts. No model or scheduler is invoked. The HTML exporter independently
+verifies the entire view against the request before publishing. The report
+uses inline SVG and local CSS controls. Open it in a browser and switch
+thresholds with the mouse or arrow keys. It selects the original cutoff if
+present, otherwise the first level. The displayed digest identifies the
+verified JSON envelope. To check a report, regenerate it from trusted
+evidence and compare the files.
+
+The `eonopt.profile-sweep.v1` payload accepts 1–16 strictly increasing,
+finite positive cutoffs. It records the original cutoff, profile view
+digest and, when applicable, refinement view digest. All levels share
+`baseline_chi2`, physical `axes` in `axis_order`, and a flat `delta_chi2`
+array. For two axes, use offset `i * len(axes[1]) + j`. A null value marks
+an unresolved sample at every level. A resolved sample is inside when
+its delta is less than or equal to the level's cutoff.
+
+* `levels` reports `inside_count` and the number of samples `newly_inside`
+  since the preceding threshold. The first level starts from an empty set.
+  Each component lists the zero-based indices of its `previous` components
+  at the preceding level. An empty list marks a newly observed component.
+  Two or more indices indicate a merger on this grid.
+* One-dimensional components give accepted sample ranges. Each entry in
+  `crossings` gives a resolved bracket, the side inside and a linear
+  estimate. Two brackets can meet at one exact threshold sample.
+* Two-dimensional components use four-neighbor grid connectivity.
+  `paths`, `branch_vertices`, `ambiguous_cells` and `incomplete_cells`
+  follow EOPT-167. The report never closes gaps or fills open contours.
+
+All cutoffs reuse the same grid, including any points added for the
+original cutoff. A refinement width achieved there does not carry over
+to other levels. Grid boundaries may truncate a region. These comparisons
+do not establish statistical coverage or rule out unsampled components.
+
+The checkout example `examples/profile_sweep_demo.py` runs a synthetic
+model to create the initial evidence. Its joint Δχ² surface is
+`(x² − 1)² + (y − x/4)²`. Compare 0.9 and 1.1 to see two sampled components
+merge, then select 1.75 to see the contour reach the grid boundary.

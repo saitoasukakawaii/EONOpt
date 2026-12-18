@@ -69,6 +69,7 @@ def main():
         invoke("profile_likelihood.py","--help")
         invoke("profile_array.py","--help")
         invoke("profile_regions.py","--help")
+        invoke("profile_report.py","--help")
         invoke("profile_batches.py","--help")
         invoke("gui_view.py","--help")
         invoke("gui_view.py","capabilities")
@@ -92,6 +93,8 @@ def main():
         import gui_view as gui
         import profile_contours
         gate(profile_contours.trace([])["paths"] == [], "missing profile contour support")
+        gate(gui.provider('profile-sweep').SCHEMA == 'eonopt.profile-sweep.v1',
+             'missing installed profile cutoff sweep')
         gate(gui.provider("sensitivity-workbench").SCHEMA == "eonopt.sensitivity-workbench.v1",
              "missing sensitivity workbench provider")
         import gui_workflow as workflow
