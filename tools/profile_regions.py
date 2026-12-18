@@ -1,4 +1,4 @@
-"""Extract sampled profile regions and refine one-dimensional crossings."""
+"""Extract sampled profile regions and refine one or more cutoffs."""
 import argparse
 import itertools
 import math
@@ -8,6 +8,7 @@ import re
 import eonopt_run as runner
 import inverse_task as task
 import profile_likelihood as profile
+import profile_multilevel as multi
 
 SCHEMA = 'eonopt.profile-regions.v1'
 require = task.require
@@ -120,7 +121,9 @@ def envelope(base, region, **extra):
     return task.seal(body, 'view_sha256')
 
 
-def preview(parent, tolerance, rounds, cap):
+def preview(parent, tolerance, rounds, cap, *, cutoffs=None):
+    if cutoffs is not None:
+        cutoffs = multi.validate_cutoffs(cutoffs)
     parent = Path(parent).resolve(strict=True)
     base = profile.build(parent)
     dim = len(base['axis_order'])
@@ -135,13 +138,30 @@ def preview(parent, tolerance, rounds, cap):
     fresh, p = profile.preview(plan['inverse']['problem_path'], req)
     require(fresh == plan, 'parent runtime changed')
     fixed, free, _, _, seeds, _ = profile.layout(p, req['axes'], req['starts'], req['cutoff'])
-    if dim == 2:
-        import profile_contours as contours
+    if dim == 2 or cutoffs is not None:
         require(type(cap) is int and 0 < cap <= 1000000, 'invalid refinement budget')
         per_point = len(seeds) * (p['options']['budget'] if free else 1) * sum(
             e['role'] == 'train' for e in p['experiments'])
         limit = min(4096 // len(seeds), cap // per_point)
         points = {tuple(pt['coordinates']): pt for pt in base['points']}
+        if cutoffs is not None:
+            _, first = multi.propose(points, widths, cutoffs, limit)
+            require(first['full_round_points'], 'no refinable crossings at requested cutoffs')
+            require(first['new_points'], 'minimum refinement exceeds budget or fit limit: '
+                    f"{first['minimum_new_points'] * per_point} callbacks required")
+            if rounds == 1:
+                limit = first['new_points']
+            body = dict(schema=multi.SCHEMA, parent=str(parent), cutoffs=cutoffs, widths=widths,
+                        source_view_sha256=base['view_sha256'], tolerance=tolerance, rounds=rounds,
+                        max_model_callbacks=cap, callback_upper_bound=limit*per_point,
+                        first_round=first, callbacks_per_point=per_point, point_limit=limit,
+                        axis_order=base['axis_order'], implementation_sha256=task.sha(__file__),
+                        multilevel_sha256=task.sha(multi.__file__))
+            if dim == 2:
+                import profile_contours as contours
+                body['contours_sha256'] = task.sha(contours.__file__)
+            return task.seal(body, 'plan_sha256'), (base, plan, p, fixed, free, seeds)
+        import profile_contours as contours
         _, count, _, _ = contours.propose(points, widths)
         require(count > 0, 'no refinable joint crossings')
         require(count <= limit, 'first joint round exceeds refinement budget or fit limit')
@@ -206,7 +226,17 @@ def evaluate(root, spec, context, replay):
             values.extend((v-y)/s for v,y,s in zip(predicted, e['observed'], e['sigma']))
         return values
 
-    if len(base['axis_order']) == 2:
+    if spec['schema'] == multi.SCHEMA:
+        def solve_point(xy):
+            return profile.fit(p, residual, dict(zip(index, xy)), free, seeds)
+
+        def geometry(grid):
+            if len(index) == 2:
+                return joint(grid)
+            return refine(grid, spec['widths'][0], 0, None)
+
+        result = multi.refine(base, spec, solve_point, geometry)
+    elif len(base['axis_order']) == 2:
         import profile_contours as contours
 
         def solve_pair(xy):
@@ -227,8 +257,8 @@ def evaluate(root, spec, context, replay):
                     receipts_sha256=task.digest(receipts))
 
 
-def execute(parent, root, tolerance, rounds, cap, expected):
-    spec, context = preview(parent, tolerance, rounds, cap)
+def execute(parent, root, tolerance, rounds, cap, expected, *, cutoffs=None):
+    spec, context = preview(parent, tolerance, rounds, cap, cutoffs=cutoffs)
     require(spec['plan_sha256'] == expected, 'refinement approval mismatch')
     root = Path(root).resolve()
     require(Path(spec['parent']) not in root.parents, 'separate refinement directory required')
@@ -249,12 +279,17 @@ def build(root):
         return envelope(base, region)
     with task.controller(root):
         spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
-        fresh, context = preview(spec['parent'], spec['tolerance'], spec['rounds'], spec['max_model_callbacks'])
-        # Read-only replay of the previous one-axis implementation (LF and CRLF).
+        fresh, context = preview(spec['parent'], spec['tolerance'], spec['rounds'],
+                                 spec['max_model_callbacks'], cutoffs=spec.get('cutoffs'))
+        # Read-only replay of the EOPT-165 and EOPT-167 implementations (LF and CRLF).
         # Fresh executions always require the current implementation digest.
-        if spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
+        legacy_one = spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
                 'ab717d1a4f13369f0f38ecf9a9eb443b746559616244ed404f3746b2da208f3c',
-                '462dc3d941da0892cb641fbd0742ce383a7853fb9657a21c6d57f458c4e34dcb'):
+                '462dc3d941da0892cb641fbd0742ce383a7853fb9657a21c6d57f458c4e34dcb')
+        legacy_grid = spec['schema'] in ('eonopt.profile-refinement.v1', 'eonopt.joint-refinement.v1') and spec['implementation_sha256'] in (
+                '451d60ff79dfd4c3d63487f1d93ae3ab64d06acf7f1f5780918ba09e823ad70b',
+                '16bd2025f8f5fce8ecb164a5c073af7c69e60125794a8da043ead1bd06d9d372')
+        if legacy_one or legacy_grid:
             fresh['implementation_sha256'] = spec['implementation_sha256']
             fresh.pop('plan_sha256')
             fresh = task.seal(fresh, 'plan_sha256')
@@ -276,15 +311,18 @@ def main():
         cmd.add_argument('--tolerance', type=float, required=True)
         cmd.add_argument('--y-tolerance', type=float, help='second physical axis width for joint grids')
         cmd.add_argument('--rounds', type=int, required=True)
+        cmd.add_argument('--cutoffs', type=float, nargs='+',
+                         help='share a new sampling budget across increasing delta chi-square cutoffs')
         cmd.add_argument('--max-model-callbacks', type=int, required=True)
     args = parser.parse_args()
     try:
         tolerance = args.tolerance if args.y_tolerance is None else [args.tolerance, args.y_tolerance]
         controls = tolerance, args.rounds, args.max_model_callbacks
         if args.action == 'preview':
-            result = preview(args.parent, *controls)[0]
+            result = preview(args.parent, *controls, cutoffs=args.cutoffs)[0]
         else:
-            result = execute(args.parent, args.root, *controls, args.expected_plan_sha256)
+            result = execute(args.parent, args.root, *controls, args.expected_plan_sha256,
+                             cutoffs=args.cutoffs)
         print(task.canonical(result).decode('ascii'))
     except Exception as exc:
         parser.exit(1, f'error: {exc}\n')

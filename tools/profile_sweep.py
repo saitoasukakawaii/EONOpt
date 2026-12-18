@@ -1,13 +1,12 @@
 """Compare sampled profile regions at several cutoffs with one evidence replay."""
-import sys
 from pathlib import Path
 
 import inverse_task as task
 import profile_likelihood as profile
+import profile_multilevel as multi
 import profile_regions as regions
 
 SCHEMA = 'eonopt.profile-sweep.v1'
-MAX_LEVELS = 16
 
 
 def _samples(root):
@@ -24,7 +23,7 @@ def _samples(root):
     region = result['region']
     points = (region['points'] if len(base['axis_order']) == 1 else
               base['points'] + region['added_points'])
-    return base, points, result['view_sha256']
+    return base, points, result
 
 
 def _intervals(points, cutoff):
@@ -76,22 +75,29 @@ def _levels(points, joint, cutoffs):
 
 
 def build(root, cutoffs):
-    task.require(isinstance(cutoffs, list) and 1 <= len(cutoffs) <= MAX_LEVELS and
-                 all(type(c) in (float, int) and 0 < c <= sys.float_info.max
-                     for c in cutoffs), 'expected 1 to 16 finite positive cutoffs')
-    values = list(map(float, cutoffs))
-    task.require(values == sorted(set(values)), 'cutoffs must be strictly increasing')
+    values = multi.validate_cutoffs(cutoffs)
     base, samples, refinement = _samples(Path(root).resolve(strict=True))
     points = sorted(samples, key=lambda p: p['coordinates'])
     names = base['axis_order']
     axes = [sorted({p['coordinates'][i] for p in points}) for i in range(len(names))]
     deltas = [p['delta_chi2'] for p in points]
     body = dict(schema=SCHEMA, qualification='sampled_profile_cutoff_sweep',
-                source=dict(profile_sha256=base['view_sha256'], refinement_sha256=refinement,
+                source=dict(profile_sha256=base['view_sha256'],
+                            refinement_sha256=refinement['view_sha256'] if refinement else None,
                             original_cutoff=base['cutoff']),
                 baseline_chi2=base['baseline']['chi2'], axis_order=names, axes=axes,
                 delta_chi2=deltas, unresolved_count=deltas.count(None),
                 levels=list(_levels(points, len(names) == 2, values)),
                 scope='Fixed samples and baseline. Gaps remain unresolved. Linear crossings '
                       'are estimates. No guarantee of coverage or unseen components.')
+    if refinement and refinement['refinement']['schema'] == multi.SCHEMA:
+        region, spec = refinement['region'], refinement['refinement']
+        body['refinement'] = dict(widths=spec['widths'], cutoffs=spec['cutoffs'],
+                                  new_points=region['new_points'], rounds=len(region['rounds']),
+                                  model_callbacks=refinement['model_callbacks'],
+                                  callback_upper_bound=spec['callback_upper_bound'],
+                                  stop_reason=region['stop_reason'])
+        targets = {t['cutoff']: t for t in region['targets']}
+        for level in body['levels']:
+            level['refinement_target'] = targets.get(level['cutoff'])
     return task.seal(body, 'view_sha256')

@@ -539,3 +539,67 @@ profile fits use a data-only objective and can shift the baseline.
 Strong nonlinearity, other minima and active bounds can invalidate the
 predicted scale. Inspect actual fits and use EOPT-165 or EOPT-167 for
 further refinement of observed crossings.
+
+## EOPT-170 — shared profile refinement
+
+Use `--cutoffs` to refine several observed boundaries on the same grid.
+Start with a completed profile, including a finalized batch or array.
+Keep the parent directory and its original runtime. For this example,
+use the `run` folder from the joint adaptive example in the README.
+
+    python profile_regions.py preview --parent designed-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.2 --y-tolerance 0.2 --rounds 3 --max-model-callbacks 65
+    python profile_regions.py run --parent designed-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.2 --y-tolerance 0.2 --rounds 3 --max-model-callbacks 65 --expected-plan-sha256 DIGEST --root refined
+
+Choose 1–16 positive, strictly increasing Δχ² cutoffs. Supply widths in
+physical axis order and omit `--y-tolerance` for one dimension. The original
+cutoff is targeted only if included. Omitting `--cutoffs` retains the
+single-cutoff EOPT-165/167 algorithms, including the full-round budget
+requirement for joint grids. Existing results remain replayable. Obtain
+a fresh preview before any new execution.
+
+**Review the plan.** Preview verifies the parent without running the model.
+Inspect `first_round.splits` in axis order and `first_round.shape` for the
+proposed grid. Compare `new_points` with `full_round_points` to see how much
+of the first round fits. `minimum_new_points` is the cost of the cheapest
+eligible split in points. Review `callbacks_per_point` and
+`callback_upper_bound`, then substitute the returned `plan_sha256` for DIGEST.
+Only run can dispatch models. Use a new sibling directory. A change to
+the thresholds, widths, cap, round count, parent or implementation
+requires a new preview.
+
+**How points are chosen.** Each fully resolved interval or rectangular
+cell contributes one hit per cutoff in the half-open range from the minimum
+corner delta (inclusive) to the maximum (exclusive). Cells with missing
+fits contribute no hits. For each axis interval wider than its tolerance,
+sum the hits across its cells. The score is the hit count times the
+width-to-tolerance ratio divided by the number of new points needed.
+The highest scoring affordable midpoint is selected first. Ties use axis
+order and then the lower coordinate. The cost is one point in 1D or the
+current size of the other axis in 2D. Each added line changes the cost of
+perpendicular lines. All selected lines extend across the grid so the
+next round can share intersections and edges.
+
+New intersections are fitted once with the original projected starts.
+Each reserves the worst-case training callbacks even on cache hits.
+The baseline and original points are retained. A better conditional
+fit invalidates the baseline and aborts the run. After every batch the
+controller uses the new deltas to recompute priorities. The round limit,
+callback cap and 4096 additional conditional-fit limit all apply.
+
+**Inspect the result.** The `profile-regions` view keeps the geometry for
+the original cutoff. `region.rounds` records the pre-split diagnostics and
+chosen lines for each round. `region.targets` reports the final crossing
+cell count, number still too wide and largest observed widths per target.
+Check `unresolved_cells` separately. A stop at `point_limit` means no
+remaining line fits. `round_limit` and `precision_limit` can also leave
+wide cells. `width_reached` applies to resolved, sampled crossings only.
+`no_resolved_crossing` does not rule out a boundary inside an unsampled
+or incomplete cell.
+
+For interactive comparisons, follow EOPT-168 with the following request.
+Build a new view and export its HTML report. Extra display cutoffs are
+allowed and marked as untargeted. Both operations replay saved evidence
+without dispatching the model.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"profile-sweep",
+     "evidence":{"root":"refined","cutoffs":[0.16,0.5,0.9,1.1,1.75,3]}}

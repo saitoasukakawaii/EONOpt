@@ -120,6 +120,19 @@ def _panel(data, level, i):
     for key, value in rows:
         yield f'<dt>{key}</dt><dd>{value}</dd>'
     yield '</dl>'
+    if 'refinement' in data:
+        info, target = data['refinement'], level['refinement_target']
+        yield (f'<small>REFINEMENT · {info["rounds"]} ROUNDS</small>'
+               f'<p>{info["new_points"]} new points · {info["model_callbacks"]} / '
+               f'{info["callback_upper_bound"]} callbacks</p>')
+        if target is None:
+            yield '<p>This cutoff was not targeted.</p>'
+        elif not target['mixed_cells']:
+            yield '<p>No resolved crossing at this cutoff.</p>'
+        else:
+            yield (f'<p>{target["wide_cells"]} of {target["mixed_cells"]} crossing cells '
+                   f'exceed the requested widths.</p>')
+        yield f'<p>Run stopped · {escape(info["stop_reason"].replace("_", " "))}</p>'
     if i:
         previous = data['levels'][i-1]['cutoff']
         born = sum(not g['previous'] for g in groups)

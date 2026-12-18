@@ -45,6 +45,15 @@ To run a complete synthetic example with an 11 × 11 joint grid, use
 Inspect `design-view.json` for the diagnostic, `profile-request.json` for
 the proposed coordinates and `report.html` for the computed contours.
 
+### Refine several cutoffs together (EOPT-170)
+
+[Shared profile refinement](docs/gui_view.md#eopt-170--shared-profile-refinement)
+uses completed fits to prioritize interval midpoints or whole grid lines.
+Multiple cutoffs share each new fit. To preview how a budget of 65 additional
+training callbacks would be spent on the joint example above, run
+
+    python tools/profile_regions.py preview --parent designed-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.2 --y-tolerance 0.2 --rounds 3 --max-model-callbacks 65
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

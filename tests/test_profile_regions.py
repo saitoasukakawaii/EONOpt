@@ -152,6 +152,11 @@ class Regions(unittest.TestCase):
             original = (parent/'profile.json').read_bytes()
             with self.assertRaisesRegex(ValueError, 'budget'):
                 regions.preview(parent, [.1,.1], 2, 4)
+            with self.assertRaisesRegex(ValueError, '2 callbacks required'):
+                regions.preview(parent, [.1,.1], 2, 1, cutoffs=[1.,5.])
+            partial = regions.preview(parent, [.1,.1], 1, 4, cutoffs=[1.,5.])[0]
+            self.assertEqual(partial['first_round']['full_round_points'], 5)
+            self.assertEqual(partial['callback_upper_bound'], 2)
             cli = [sys.executable, regions.__file__]
             args = ['--parent', str(parent), '--tolerance', '.1', '--y-tolerance', '.1',
                     '--rounds', '2', '--max-model-callbacks', '5']
@@ -187,6 +192,17 @@ class Regions(unittest.TestCase):
                     regions.build(child)
                 with self.assertRaisesRegex(ValueError, 'region replay mismatch'):
                     sweep.build(child, [5])
+                # A saved EOPT-167 result may be replayed but never authorize a new run.
+                result['region']['paths'][0]['closed'] = False
+                plan.pop('plan_sha256')
+                plan['implementation_sha256'] = '451d60ff79dfd4c3d63487f1d93ae3ab64d06acf7f1f5780918ba09e823ad70b'
+                legacy = task.seal(plan, 'plan_sha256')
+                task.write(child/'refinement.json', legacy)
+                result['refinement'] = legacy
+                task.write(child/'regions.json', task.seal(result, 'view_sha256'))
+                self.assertEqual(regions.build(child)['refinement'], legacy)
+                with self.assertRaisesRegex(ValueError, 'approval'):
+                    regions.execute(parent, root/'legacy-joint', [.1,.1], 2, 5, legacy['plan_sha256'])
 
     def test_approved_cli_and_no_dispatch_view(self):
         with tempfile.TemporaryDirectory() as tmp:
