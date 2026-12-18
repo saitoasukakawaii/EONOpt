@@ -122,6 +122,9 @@ def _panel(data, level, i):
     yield '</dl>'
     if 'refinement' in data:
         info, target = data['refinement'], level['refinement_target']
+        if 'stage' in info:
+            yield (f'<small>STAGE {info["stage"]}</small><p>{info["inherited_points"]} inherited points · '
+                   f'{info["total_refinement_callbacks"]} total refinement callbacks</p>')
         yield (f'<small>REFINEMENT · {info["rounds"]} ROUNDS</small>'
                f'<p>{info["new_points"]} new points · {info["model_callbacks"]} / '
                f'{info["callback_upper_bound"]} callbacks</p>')

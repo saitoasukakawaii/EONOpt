@@ -97,14 +97,17 @@ def resolve_request(request_path, output, *, sensitivity_only=False):
                 ('axes' not in evidence or isinstance(evidence['axes'], list)),
                 'invalid profile design evidence fields')
         return kind, dict(evidence, root=path(evidence['root'], True))
-    if kind == 'profile-sweep':
-        require(set(evidence) == {'root', 'cutoffs'}, 'invalid profile sweep evidence fields')
+    if kind in ('profile-sweep', 'profile-regions'):
+        fields = {'root', 'cutoffs'} if kind == 'profile-sweep' else {'root'}
+        require(set(evidence) == fields, 'invalid profile evidence fields')
         root = path(evidence['root'], True)
         if (root/'refinement.json').exists():
-            parent = read(root/'refinement.json', VIEW_LIMIT)['parent']
-            path(parent, True)  # also protect the original evidence directory
-        return kind, {'root': root, 'cutoffs': evidence['cutoffs']}
-    if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
+            spec = read(root/'refinement.json', VIEW_LIMIT)
+            path(spec['parent'], True)
+            for stage in spec.get('history', []):
+                path(stage['root'], True)
+        return kind, dict(evidence, root=root)
+    if kind in ('inverse-task','native-periodic','profile-likelihood'):
         require(set(evidence) == {'root'}, 'invalid inverse evidence fields')
         return kind, {'root': path(evidence['root'], True)}
     if kind in ('archived-inverse', 'inverse-workbench'):

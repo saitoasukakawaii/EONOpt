@@ -20,7 +20,7 @@ require = task.require
 
 def _preview(spec):
     require(spec['schema'] == multi.SCHEMA, 'multilevel refinement plan required')
-    fresh, context = regions.preview(spec['parent'], spec['tolerance'], spec['rounds'],
+    fresh, context = regions.preview(regions.sources(spec)[-1], spec['tolerance'], spec['rounds'],
                                      spec['max_model_callbacks'], cutoffs=spec['cutoffs'],
                                      stable_shift=spec.get('stable_shift'))
     require(task.canonical(spec) == task.canonical(fresh), 'refinement plan changed')
@@ -87,7 +87,7 @@ def prepare(spec, root, expected):
     meta = _manifest(spec, context, 1, [])
     require(meta is not None, 'no initial round')
     root = Path(root).resolve()
-    require(Path(spec['parent']) not in root.parents, 'separate refinement directory required')
+    require(all(p not in root.parents for p in regions.sources(spec)), 'separate refinement directory required')
     root.mkdir(exist_ok=False)
     with task.controller(root):
         for folder in ('parts', 'slots', 'claims'):
@@ -148,8 +148,7 @@ def _snapshot(root, spec, meta):
 def status(root):
     with task.controller(root):
         spec, meta, plan, p = _load(root)
-        base = task.verify(task.read(Path(spec['parent'])/'profile.json'), 'view_sha256')
-        require(base['view_sha256'] == spec['source_view_sha256'], 'parent profile changed')
+        base = regions.read_grid(spec)
         state, parts = _snapshot(root, spec, meta)
         require(meta == _manifest(spec, (base, plan, p), meta['round'], parts[:meta['offset']]),
                 'round manifest mismatch')
@@ -157,10 +156,8 @@ def status(root):
 
 
 def _response(root, spec, experiment, x, req, key, replay):
-    parent = Path(spec['parent'])/'evaluations'/key
-    folder = parent if (parent/'success.json').is_file() else root/'evaluations'/key
+    folder = regions.inherited_receipt(spec, key) or root/'evaluations'/key
     if not replay and not (folder/'success.json').is_file():
-        require(not any(parent.glob('attempt-*')), 'unresolved parent attempt')
         with array.claim(root, key, req['timeout_seconds'] + 5):
             if not (folder/'success.json').is_file():
                 require(not any(folder.glob('attempt-*')), 'unresolved attempt; inspect before recovery')

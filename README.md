@@ -74,6 +74,19 @@ model calls. Keep the default width rule when you need narrow brackets.
 
     python tools/profile_regions.py preview --parent curve-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.01 --rounds 5 --max-model-callbacks 56 --stable-shift 0.001
 
+### Continue a completed profile (EOPT-173)
+
+Use a completed refinement as the parent of a new stage. The controller
+replays its evidence, retains the original baseline and all sampled
+coordinates, and budgets only the new points. For example, after running
+the stability example into `stable-curve`, preview a stricter width pass
+without the early stop.
+
+    python tools/profile_regions.py preview --parent stable-curve --tolerance 0.01 --rounds 5 --max-model-callbacks 28
+
+See [continuation and accounting](docs/gui_view.md#eopt-173--continue-a-completed-refinement)
+for serial runs, checkpointed arrays and comparing the resulting grids.
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

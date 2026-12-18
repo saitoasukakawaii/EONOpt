@@ -746,3 +746,59 @@ unsampled components.
 Completed EOPT-170/171 region files remain replayable with their recorded
 source digests. Finish an in-progress array with its original installation.
 New runs require a current preview.
+
+## EOPT-173 — continue a completed refinement
+
+Use this workflow after a stability stop, a round or point limit, or a
+change in the desired widths or cutoffs. For an unfinished checkpointed
+round, use the existing EOPT-171 directory and its status command.
+
+### From exploration to narrow brackets
+
+Start with the completed `stable-curve` example in EOPT-172. Supply the
+refinement directory itself to `--parent`. Choose a new sibling directory
+for the output. Review the **new** preview and substitute its
+`plan_sha256` for DIGEST.
+
+    python profile_regions.py preview --parent stable-curve --tolerance 0.01 --rounds 5 --max-model-callbacks 28
+    python profile_regions.py run --parent stable-curve --tolerance 0.01 --rounds 5 --max-model-callbacks 28 --expected-plan-sha256 DIGEST --root narrow-curve
+
+Omit `--cutoffs` to reuse the last stage's targets. For an older
+single-cutoff refinement, this defaults to the original profile cutoff.
+Supply a new list to target other boundaries on the same physical axes.
+Include `--y-tolerance` for a joint grid. Each stage starts a new stability
+history. Early stopping is disabled unless you supply `--stable-shift`
+again. The baseline, original starts, optimizer settings and sampling
+extent stay fixed. Unresolved samples remain unresolved.
+
+To switch from a completed serial stage to an array, save the new
+preview JSON and use EOPT-171 prepare with a fresh root and the new plan
+digest. The reverse direction works as well. After a stage finishes,
+use its directory as the next parent. Keep the original installation
+for any arrays still in progress.
+
+### Evidence and cost
+
+The saved plan's `parent` points to the original profile. Its ordered
+`history` records the preceding refinement roots, verified view digests,
+points added and logical callbacks. Keep the entire chain available at
+its original paths. The controller checks each stage against the raw
+receipts before building the new grid. New results and cache entries
+go to the new directory. A missing, changed or repeated stage blocks
+replay. No baseline or inherited conditional fit is dispatched again.
+
+* `inherited_points` counts the original grid and every earlier addition.
+  `prior_refinement_callbacks` excludes the original profile calculation.
+* The callback cap, conditional-fit limit and round count apply to new
+  work only. `first_round` describes additions to the combined grid.
+  Review its size and `callback_upper_bound` before execution.
+* Use `profile-sweep` with the latest root to see all samples. The
+  report shows the stage number, inherited points, this stage's callback
+  count and cumulative refinement callbacks. For a joint grid, each
+  `regions.json` stores only that stage's new fits in `added_points`.
+
+In the example, the initial 41-point curve gained 26 points before the
+stability stop. The width pass inherited 67 points and added 28 more.
+The resulting 95 samples matched a single width-only refinement using
+54 additional callbacks. With different thresholds or partial rounds,
+the selected grid can differ from a fresh campaign.

@@ -1,29 +1,10 @@
 """Compare sampled profile regions at several cutoffs with one evidence replay."""
-from pathlib import Path
-
 import inverse_task as task
 import profile_likelihood as profile
 import profile_multilevel as multi
 import profile_regions as regions
 
 SCHEMA = 'eonopt.profile-sweep.v1'
-
-
-def _samples(root):
-    """Replay once. A joint refinement stores only its additional samples."""
-    if not (root/'refinement.json').exists():
-        base = profile.build(root)
-        task.require(base['baseline_valid'], 'unreliable profile baseline')
-        return base, base['points'], None
-
-    result = regions.build(root)
-    parent = Path(result['refinement']['parent'])
-    base = task.verify(task.read(parent/'profile.json'), 'view_sha256')
-    task.require(base['view_sha256'] == result['source_view_sha256'], 'parent profile changed')
-    region = result['region']
-    points = (region['points'] if len(base['axis_order']) == 1 else
-              base['points'] + region['added_points'])
-    return base, points, result
 
 
 def _intervals(points, cutoff):
@@ -76,8 +57,9 @@ def _levels(points, joint, cutoffs):
 
 def build(root, cutoffs):
     values = multi.validate_cutoffs(cutoffs)
-    base, samples, refinement = _samples(Path(root).resolve(strict=True))
-    points = sorted(samples, key=lambda p: p['coordinates'])
+    _, base, _, refinement = regions.replay_grid(root)
+    task.require(base['baseline_valid'], 'unreliable profile baseline')
+    points = sorted(base['points'], key=lambda p: p['coordinates'])
     names = base['axis_order']
     axes = [sorted({p['coordinates'][i] for p in points}) for i in range(len(names))]
     deltas = [p['delta_chi2'] for p in points]
@@ -102,4 +84,9 @@ def build(root, cutoffs):
             level['refinement_target'] = targets.get(level['cutoff'])
         if 'stability' in region:
             body['refinement']['stability'] = region['stability']
+        if 'history' in spec:
+            body['refinement'].update(stage=len(spec['history'])+1,
+                                      inherited_points=spec['inherited_points'],
+                                      total_refinement_callbacks=spec['prior_refinement_callbacks'] +
+                                      refinement['model_callbacks'])
     return task.seal(body, 'view_sha256')

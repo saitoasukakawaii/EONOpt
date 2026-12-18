@@ -121,14 +121,86 @@ def envelope(base, region, **extra):
     return task.seal(body, 'view_sha256')
 
 
+def sources(spec):
+    """Original grid followed by immutable, ordered refinement directories."""
+    return [Path(spec['parent'])] + [Path(s['root']) for s in spec.get('history', [])]
+
+
+def inherited_receipt(spec, key):
+    for source in reversed(sources(spec)):
+        folder = source/'evaluations'/key
+        if (folder/'success.json').is_file():
+            return folder
+        if folder.is_dir():
+            require(not any(folder.glob('attempt-*')), 'unresolved parent attempt')
+    return None
+
+
+def combined_points(base, result):
+    region = result['region']
+    if len(base['axis_order']) == 1:
+        return region['points']
+    return base['points'] + region['added_points']
+
+
+def _extend(base, root, result):
+    points = combined_points(base, result)
+    record = dict(root=str(root), view_sha256=result['view_sha256'],
+                  new_points=len(points)-len(base['points']), model_callbacks=result['model_callbacks'])
+    # Keep the original profile identity. The additional samples are bound by history.
+    return dict(base, points=points), record
+
+
+def read_grid(spec):
+    """Load pinned samples for status and drift checks, without optimizer replay."""
+    base = task.verify(task.read(Path(spec['parent'])/'profile.json'), 'view_sha256')
+    require(base['view_sha256'] == spec['source_view_sha256'], 'parent profile changed')
+    for entry in spec.get('history', []):
+        root = Path(entry['root'])
+        result = task.verify(task.read(root/'regions.json'), 'view_sha256')
+        require(task.canonical(task.read(root/'refinement.json')) == task.canonical(result['refinement']),
+                'prior refinement plan changed')
+        base, actual = _extend(base, root, result)
+        require(actual == entry, 'prior refinement changed')
+    return base
+
+
+def replay_grid(root):
+    """Replay the original profile once, then each completed stage in order."""
+    root = Path(root).resolve(strict=True)
+    if not (root/'refinement.json').exists():
+        return root, profile.build(root), [], None
+    spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
+    origin, *previous = sources(spec)
+    paths = [p.resolve(strict=True) for p in (origin, *previous, root)]
+    require(len(set(paths)) == len(paths), 'repeated profile evidence directory')
+    base = profile.build(origin)
+    history = []
+    for stage in paths[1:]:
+        with task.controller(stage):
+            result = _replay(stage, origin, base, history)
+        base, entry = _extend(base, stage, result)
+        history.append(entry)
+    return origin, base, history, result
+
+
 def preview(parent, tolerance, rounds, cap, *, cutoffs=None, stable_shift=None):
+    if stable_shift is not None:
+        require((cutoffs is not None or (Path(parent)/'refinement.json').is_file()) and
+                type(stable_shift) in (float, int) and 0 < stable_shift <= 1,
+                'stable shift requires cutoffs and a fraction in (0, 1]')
+    origin, base, history, last = replay_grid(parent)
+    if last and cutoffs is None:
+        cutoffs = last['refinement'].get('cutoffs', [base['cutoff']])
+    return _plan(origin, base, history, tolerance, rounds, cap, cutoffs, stable_shift)
+
+
+def _plan(parent, base, history, tolerance, rounds, cap, cutoffs, stable_shift):
     if stable_shift is not None:
         require(cutoffs is not None and type(stable_shift) in (float, int) and 0 < stable_shift <= 1,
                 'stable shift requires cutoffs and a fraction in (0, 1]')
     if cutoffs is not None:
         cutoffs = multi.validate_cutoffs(cutoffs)
-    parent = Path(parent).resolve(strict=True)
-    base = profile.build(parent)
     dim = len(base['axis_order'])
     require(dim in (1, 2) and base['baseline_valid'], 'valid profile baseline required')
     widths = [tolerance] if dim == 1 else tolerance
@@ -152,14 +224,18 @@ def preview(parent, tolerance, rounds, cap, *, cutoffs=None, stable_shift=None):
             require(first['full_round_points'], 'no refinable crossings at requested cutoffs')
             require(first['new_points'], 'minimum refinement exceeds budget or fit limit: '
                     f"{first['minimum_new_points'] * per_point} callbacks required")
-            if rounds == 1:
-                limit = first['new_points']
+            # A one-round execution can reserve exactly its proposed fits. Keep
+            # the real point cap for distinguishing a round stop from exhaustion.
+            reserved = first['new_points'] if rounds == 1 else limit
             body = dict(schema=multi.SCHEMA, parent=str(parent), cutoffs=cutoffs, widths=widths,
                         source_view_sha256=base['view_sha256'], tolerance=tolerance, rounds=rounds,
-                        max_model_callbacks=cap, callback_upper_bound=limit*per_point,
+                        max_model_callbacks=cap, callback_upper_bound=reserved*per_point,
                         first_round=first, callbacks_per_point=per_point, point_limit=limit,
                         axis_order=base['axis_order'], implementation_sha256=task.sha(__file__),
                         multilevel_sha256=task.sha(multi.__file__))
+            if history:
+                body.update(history=list(history), inherited_points=len(points),
+                            prior_refinement_callbacks=sum(s['model_callbacks'] for s in history))
             if stable_shift is not None:
                 import profile_stability as stability
                 body.update(stable_shift=stable_shift, stability_sha256=task.sha(stability.__file__))
@@ -214,8 +290,8 @@ def evaluate(root, spec, context, replay):
             require(runner.digest(runner.canonical(static)) ==
                     plan['inverse']['identity']['runtime_material'][e['name']], 'runtime drift')
             key = runner.digest(runner.canonical(req))
-            folder = parent/'evaluations'/key
-            if not (folder/'success.json').is_file():
+            folder = inherited_receipt(spec, key)
+            if folder is None:
                 folder = root/'evaluations'/key
                 if not replay:
                     require(runner.run(e['spec'], x, folder.parent)['key'] == key, 'request changed')
@@ -255,7 +331,7 @@ def evaluate(root, spec, context, replay):
             return profile.fit(p, residual, {index:x}, free, seeds)
 
         result = refine(base, spec['tolerance'], spec['rounds'], solve)
-    require(task.canonical(task.read(parent/'profile.json')) == task.canonical(base) and
+    require(task.canonical(read_grid(spec)) == task.canonical(base) and
             task.canonical(task.read(parent/'plan.json')) == task.canonical(plan) and
             profile.preview(p['path'], plan['request'])[0] == plan and
             task.read(root/'refinement.json') == spec, 'refinement inputs changed')
@@ -267,7 +343,7 @@ def execute(parent, root, tolerance, rounds, cap, expected, *, cutoffs=None, sta
     spec, context = preview(parent, tolerance, rounds, cap, cutoffs=cutoffs, stable_shift=stable_shift)
     require(spec['plan_sha256'] == expected, 'refinement approval mismatch')
     root = Path(root).resolve()
-    require(Path(spec['parent']) not in root.parents, 'separate refinement directory required')
+    require(all(p not in root.parents for p in sources(spec)), 'separate refinement directory required')
     root.mkdir(exist_ok=False)
     with task.controller(root):
         task.write(root/'refinement.json', spec)
@@ -277,43 +353,49 @@ def execute(parent, root, tolerance, rounds, cap, expected, *, cutoffs=None, sta
 
 
 def build(root):
-    root = Path(root).resolve(strict=True)
-    if not (root/'refinement.json').exists():
-        base = profile.build(root)
-        require(base['baseline_valid'], 'unreliable profile baseline')
-        region = joint(base) if len(base['axis_order']) == 2 else refine(base, 0., 0, None)
-        return envelope(base, region)
-    with task.controller(root):
-        spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
-        fresh, context = preview(spec['parent'], spec['tolerance'], spec['rounds'],
-                                 spec['max_model_callbacks'], cutoffs=spec.get('cutoffs'),
-                                 stable_shift=spec.get('stable_shift'))
-        # Read-only replay of previous implementations (LF and CRLF).
-        # Fresh executions always require the current implementation digest.
-        legacy_one = spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
-                'ab717d1a4f13369f0f38ecf9a9eb443b746559616244ed404f3746b2da208f3c',
-                '462dc3d941da0892cb641fbd0742ce383a7853fb9657a21c6d57f458c4e34dcb')
-        legacy_grid = spec['schema'] in ('eonopt.profile-refinement.v1', 'eonopt.joint-refinement.v1') and spec['implementation_sha256'] in (
-                '451d60ff79dfd4c3d63487f1d93ae3ab64d06acf7f1f5780918ba09e823ad70b',
-                '16bd2025f8f5fce8ecb164a5c073af7c69e60125794a8da043ead1bd06d9d372')
-        legacy_multi = 'stable_shift' not in spec and spec['implementation_sha256'] in (
-            '614ca222bea035147b36392eb951f4cd02c1f90592a2b5f3d123116a5e0627d9',
-            '9d60555641101ee371afd690a41de66b48c396a1ae6d00439813e8631c9009fa')
-        if legacy_multi and spec['schema'] == multi.SCHEMA:
-            require(spec['multilevel_sha256'] in (
-                '9c80c929d86326d592cb47e4cf66dd7446a7cab3679365a7d8665e1562ad63f0',
-                '5eb9cdc2f45934da68f4816df718a7746d4188b4e2346a56e4ff7f2f81f9e5fc'),
-                'refinement source changed')
-            fresh['multilevel_sha256'] = spec['multilevel_sha256']
-        if legacy_one or legacy_grid or legacy_multi:
-            fresh['implementation_sha256'] = spec['implementation_sha256']
-            fresh.pop('plan_sha256')
-            fresh = task.seal(fresh, 'plan_sha256')
-        require(task.canonical(spec) == task.canonical(fresh), 'refinement source changed')
-        result = evaluate(root, spec, context, True)
-        require(task.canonical(task.read(root/'regions.json')) == task.canonical(result),
-                'region replay mismatch')
+    _, base, _, result = replay_grid(root)
+    if result is not None:
         return result
+    require(base['baseline_valid'], 'unreliable profile baseline')
+    region = joint(base) if len(base['axis_order']) == 2 else refine(base, 0., 0, None)
+    return envelope(base, region)
+
+
+def _replay(root, origin, base, history):
+    spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
+    fresh, context = _plan(origin, base, history, spec['tolerance'], spec['rounds'],
+                           spec['max_model_callbacks'], spec.get('cutoffs'), spec.get('stable_shift'))
+    # Read-only replay of previous implementations (LF and CRLF).
+    # Fresh executions always require the current implementation digest.
+    legacy_one = spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
+            'ab717d1a4f13369f0f38ecf9a9eb443b746559616244ed404f3746b2da208f3c',
+            '462dc3d941da0892cb641fbd0742ce383a7853fb9657a21c6d57f458c4e34dcb')
+    legacy_grid = spec['schema'] in ('eonopt.profile-refinement.v1', 'eonopt.joint-refinement.v1') and spec['implementation_sha256'] in (
+            '451d60ff79dfd4c3d63487f1d93ae3ab64d06acf7f1f5780918ba09e823ad70b',
+            '16bd2025f8f5fce8ecb164a5c073af7c69e60125794a8da043ead1bd06d9d372')
+    legacy_multi = 'stable_shift' not in spec and spec['implementation_sha256'] in (
+        '614ca222bea035147b36392eb951f4cd02c1f90592a2b5f3d123116a5e0627d9',
+        '9d60555641101ee371afd690a41de66b48c396a1ae6d00439813e8631c9009fa')
+    if legacy_multi and spec['schema'] == multi.SCHEMA:
+        require(spec['multilevel_sha256'] in (
+            '9c80c929d86326d592cb47e4cf66dd7446a7cab3679365a7d8665e1562ad63f0',
+            '5eb9cdc2f45934da68f4816df718a7746d4188b4e2346a56e4ff7f2f81f9e5fc'),
+            'refinement source changed')
+        fresh['multilevel_sha256'] = spec['multilevel_sha256']
+    legacy_stability = spec['implementation_sha256'] in (
+        'be50fef86d60ff512744ac6fa7f30572ab457622e99a9292752322c6e26c4a97',
+        '65efefc02b24172b42effe4145e3fafed15a69d62703ccb4a3256ce6b8642690')
+    if not history and (legacy_one or legacy_grid or legacy_multi or legacy_stability):
+        if fresh['schema'] == multi.SCHEMA and fresh['rounds'] == 1:
+            fresh['point_limit'] = fresh['first_round']['new_points']
+        fresh['implementation_sha256'] = spec['implementation_sha256']
+        fresh.pop('plan_sha256')
+        fresh = task.seal(fresh, 'plan_sha256')
+    require(task.canonical(spec) == task.canonical(fresh), 'refinement source changed')
+    result = evaluate(root, spec, context, True)
+    require(task.canonical(task.read(root/'regions.json')) == task.canonical(result),
+            'region replay mismatch')
+    return result
 
 
 def main():
@@ -323,7 +405,8 @@ def main():
     run.add_argument('--root', type=Path, required=True)
     run.add_argument('--expected-plan-sha256', required=True)
     for cmd in (commands.add_parser('preview'), run):
-        cmd.add_argument('--parent', type=Path, required=True)
+        cmd.add_argument('--parent', type=Path, required=True,
+                         help='completed profile or refinement directory to extend')
         cmd.add_argument('--tolerance', type=float, required=True)
         cmd.add_argument('--y-tolerance', type=float, help='second physical axis width for joint grids')
         cmd.add_argument('--rounds', type=int, required=True)
