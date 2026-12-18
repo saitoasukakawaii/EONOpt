@@ -54,6 +54,17 @@ training callbacks would be spent on the joint example above, run
 
     python tools/profile_regions.py preview --parent designed-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.2 --y-tolerance 0.2 --rounds 3 --max-model-callbacks 65
 
+### Resume locally or distribute refinement rounds (EOPT-171)
+
+Save the multilevel preview above as `refinement-plan.json`. The
+[refinement array controller](docs/gui_view.md#eopt-171--checkpointed-refinement-arrays)
+can run a few points locally, generate Slurm scripts for the pending
+points, and verify each round before selecting the next grid. The final
+`regions.json` works with the existing cutoff sweep and offline report.
+
+    python tools/profile_refinement_array.py prepare --plan refinement-plan.json --expected-plan-sha256 DIGEST --root refinement-job
+    python tools/profile_refinement_array.py status --root refinement-job
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

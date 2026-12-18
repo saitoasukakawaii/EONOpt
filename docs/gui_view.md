@@ -603,3 +603,84 @@ without dispatching the model.
 
     {"schema":"eonopt.gui-view-request.v1","kind":"profile-sweep",
      "evidence":{"root":"refined","cutoffs":[0.16,0.5,0.9,1.1,1.75,3]}}
+
+## EOPT-171 — checkpointed refinement arrays
+
+The refinement array controller runs an approved EOPT-170 plan in
+restartable rounds. Each slot owns one new physical grid point and all
+its distinct projected starts. A round must finish and pass replay
+before any slots in the next round become available.
+
+### Prepare a checkpoint directory
+
+Save the full preview JSON, inspect the proposed splits and budget,
+then supply its `plan_sha256` as DIGEST. Use a fresh sibling directory
+and a completed profile parent. The regular single-cutoff controller
+remains available. To use checkpointing for a single threshold, pass
+one number to `--cutoffs`.
+
+    python profile_regions.py preview --parent designed-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.2 --y-tolerance 0.2 --rounds 3 --max-model-callbacks 65 > refinement-plan.json
+    python profile_refinement_array.py prepare --plan refinement-plan.json --expected-plan-sha256 DIGEST --root refinement-job
+    python profile_refinement_array.py status --root refinement-job
+
+These commands do not dispatch a model. Keep the controller, interpreter,
+parent files, model inputs and runtime environment available. Use a shared
+filesystem with atomic directory creation and rename. Run all steps from
+the same working directory if inputs include relative paths. Training
+models must be deterministic and single-process. Launcher specifications
+are rejected. Threaded models are supported.
+
+### Complete the pending slots
+
+Read `status_sha256` from the latest status for each command that takes
+STATUS. Use the local command to execute at most the requested number of
+pending slots in the current round. It stops at the round boundary.
+
+    python profile_refinement_array.py local --root refinement-job --expected-status-sha256 STATUS --points 2
+    python profile_refinement_array.py status --root refinement-job
+
+For Slurm, generate the script on the login host where paths match those
+on the compute nodes. Set the concurrency limit between one and the
+number of pending slots. Review the script, array limits and site resource
+options before submitting it yourself.
+
+    python profile_refinement_array.py script --root refinement-job --expected-status-sha256 STATUS --workers 3 > round.sh
+    sbatch round.sh
+
+The script requests one task, the largest declared training thread count
+and only the pending array indices. The worker reads `SLURM_ARRAY_TASK_ID`
+and checks the round digest embedded in the script. Slot numbers start
+at zero again each round. An old script cannot dispatch the same slot
+number against a new grid.
+
+### Verify and advance
+
+Refresh status when the workers have stopped. If both `pending` and
+`locked` are empty, use the latest digest to advance.
+
+    python profile_refinement_array.py status --root refinement-job
+    python profile_refinement_array.py advance --root refinement-job --expected-status-sha256 STATUS
+
+Advance rechecks the parent and replays the round from raw receipts
+without calling a solver. The result is either a new array with new
+coordinates and a new digest, or `published: true`. Repeat the local
+or Slurm steps for each new array. Publication performs a full serial
+replay, compares the saved fits and total callback count, and writes
+`regions.json`. Use `refinement-job` as the root in a profile-regions
+or profile-sweep request. The output uses the original refinement schema.
+
+### Recovery and accounting
+
+* `array.round` is one-based. `array.coordinates` follows slot order.
+  `array.offset` counts points from earlier rounds. `completed` and
+  `completed_callbacks` count saved points and logical callbacks across
+  rounds. The plan's bound covers the whole refinement. Scheduler retries
+  and node hours are outside this count.
+* Status reads filesystem checkpoints. It cannot tell whether a pending
+  slot is queued in Slurm. Reconcile job IDs before rescheduling or
+  switching execution modes. A repeated completed slot reuses its
+  checkpoint. An interrupted fit can reuse verified evaluation receipts.
+* A live lock blocks conflicting work. Inspect stranded locks and failed
+  attempts with the cluster operator. The controller never steals a lock
+  or automatically repeats an attempt without a success receipt. Keep
+  earlier round checkpoints and parent evidence for the final replay.

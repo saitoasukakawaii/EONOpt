@@ -69,6 +69,7 @@ def main():
         invoke("profile_likelihood.py","--help")
         invoke("profile_array.py","--help")
         invoke("profile_regions.py","--help")
+        invoke("profile_refinement_array.py","--help")
         invoke("profile_report.py","--help")
         invoke("profile_batches.py","--help")
         invoke("gui_view.py","--help")
