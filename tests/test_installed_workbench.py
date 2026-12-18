@@ -138,6 +138,16 @@ def main():
         diagnostics=json.loads((work/'diagnostics-view.json').read_bytes())['payload']
         gate(diagnostics['source']['view_sha256']==view['payload']['view_sha256'],
              'relocated inverse workbench source mismatch')
+        write('design.json',{'schema':gui.REQUEST,'kind':'profile-design',
+                             'evidence':{'root':'job','cutoff':4.,'max_model_callbacks':45}})
+        invoke('gui_view.py','build','--request','design.json','--view','design-view.json')
+        invoke('profile_design.py','--request','design.json','--view','design-view.json',
+               '--output','profile-request.json')
+        design=json.loads((work/'design-view.json').read_bytes())['payload']
+        gate(design['source_view_sha256']==diagnostics['view_sha256'] and
+             design['callback_upper_bound']==45 and
+             json.loads((work/'profile-request.json').read_bytes())==design['request'],
+             'relocated profile design mismatch')
         write('workflow-request.json',{'schema':workflow.REQUEST,'entries':[{
             'model_id':'manufactured','case_id':'inverse','kind':'inverse-task','request':'view-request.json',
             'expected_envelope_sha256':view['envelope_sha256']}]})

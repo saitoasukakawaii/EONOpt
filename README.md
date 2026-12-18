@@ -32,6 +32,19 @@ with Python 3.10+ and open the resulting `report.html` in each new directory.
     python examples/profile_sweep_demo.py curve-demo
     python examples/profile_sweep_demo.py joint-demo --joint
 
+### Design a profile from an inverse fit (EOPT-169)
+
+The [profile designer](docs/gui_view.md#eopt-169--sensitivity-adapted-profile-design)
+uses training sensitivities from an audited inverse task to find parameters
+whose effects other parameters can compensate for. It selects up to two
+axes and exports a budgeted grid for the existing profile controller.
+To run a complete synthetic example with an 11 × 11 joint grid, use
+
+    python examples/profile_sweep_demo.py designed-demo --joint --adaptive
+
+Inspect `design-view.json` for the diagnostic, `profile-request.json` for
+the proposed coordinates and `report.html` for the computed contours.
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

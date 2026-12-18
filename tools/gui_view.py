@@ -16,6 +16,7 @@ PROVIDERS = {
     'profile-likelihood': ('profile_likelihood', 'eonopt.profile-likelihood.v1'),
     'profile-regions': ('profile_regions', 'eonopt.profile-regions.v1'),
     'profile-sweep': ('profile_sweep', 'eonopt.profile-sweep.v1'),
+    'profile-design': ('profile_design', 'eonopt.profile-design.v1'),
     'inverse-workbench': ('inverse_workbench', 'eonopt.inverse-workbench.v1'),
     'inverse-task': ('inverse_task_view', 'eonopt.inverse-task-view.v1'),
     'archived-inverse': ('archived_inverse_view', 'eonopt.archived-inverse-view.v1'),
@@ -90,6 +91,12 @@ def resolve_request(request_path, output, *, sensitivity_only=False):
                       for method, child in evidence.items()}
     if kind == 'inverse-workbench' and set(evidence) == {'root'}:
         return kind, {'root': path(evidence['root'], True)}
+    if kind == 'profile-design':
+        fields = {'root', 'cutoff', 'max_model_callbacks'}
+        require(fields <= set(evidence) <= fields | {'axes', 'axis_points'} and
+                ('axes' not in evidence or isinstance(evidence['axes'], list)),
+                'invalid profile design evidence fields')
+        return kind, dict(evidence, root=path(evidence['root'], True))
     if kind == 'profile-sweep':
         require(set(evidence) == {'root', 'cutoffs'}, 'invalid profile sweep evidence fields')
         root = path(evidence['root'], True)
@@ -128,7 +135,7 @@ def audit_payload(kind, args):
                              for method, child in args.items()})
     if kind in ('inverse-task','native-periodic','profile-likelihood','profile-regions'):
         return module.build(args['root'])
-    if kind in ('archived-inverse', 'inverse-workbench', 'profile-sweep'):
+    if kind in ('archived-inverse', 'inverse-workbench', 'profile-sweep', 'profile-design'):
         return module.build(**args)
     if kind == 'joint-periodic':
         return module.build(module.audit.bounded(args['summary']), module.audit.bounded(args['rows']))

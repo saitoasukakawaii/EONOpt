@@ -467,3 +467,75 @@ The checkout example `examples/profile_sweep_demo.py` runs a synthetic
 model to create the initial evidence. Its joint Δχ² surface is
 `(x² − 1)² + (y − x/4)²`. Compare 0.9 and 1.1 to see two sampled components
 merge, then select 1.75 to see the contour reach the grid boundary.
+
+## EOPT-169 — sensitivity-adapted profile design
+
+Start from a completed, stationary local inverse task. Keep its original
+problem, runtime, audit and evaluation receipts available. Save a request
+such as the following in `design.json` next to the task directory.
+
+    {"schema":"eonopt.gui-view-request.v1","kind":"profile-design",
+     "evidence":{"root":"job","cutoff":4,"axis_points":7,"max_model_callbacks":10000}}
+
+Omit `axes` for automatic selection or add e.g. `"axes":["resistance"]`
+to the evidence to force a single named parameter. One or two distinct
+names are allowed. The profile always uses problem order. Choose a
+positive Δχ² cutoff and an explicit new callback cap (1 to 1,000,000).
+Each axis has at most `axis_points` coordinates (3–64, default 5).
+
+    python gui_view.py build --request design.json --view design-view.json
+    python profile_design.py --request design.json --view design-view.json --output profile-request.json
+    python profile_likelihood.py preview --problem problem.json --request profile-request.json
+
+The exporter replays the inverse audit, checks the saved GUI view and
+writes a new request without overwriting an existing file. These steps
+do not execute a model. Check that the preview's `plan_sha256` matches the
+digest printed by the exporter. Review the grid, starting point and callback
+bound before running a separate profile as in EOPT-164. The design does
+not authorize execution or extend a previous inverse-task budget.
+
+### Reading the diagnostic
+
+In the `eonopt.profile-design.v1` payload, `diagnosis` uses the weighted
+training Jacobian at the regularized inverse estimate. Holdouts and prior
+rows are excluded. Each column is multiplied by the physical parameter
+range. A pivoted, reorthogonalized QR basis retains the numerical data
+space at the inverse audit's relative threshold. Its rank must agree
+with the audit. All subsequent projections use the same absolute threshold.
+
+* `scaled_norm` measures the size of the individual column.
+  `conditional_norm` measures its residual after projecting out the other
+  columns. `weak_column` marks a column at or below the threshold.
+  `compensated` marks a stronger column whose residual falls to that
+  threshold. `independent` means the residual exceeds the threshold.
+  These labels describe local linear information only. Check active bounds
+  and warnings before interpreting unconstrained projections.
+* Automatic selection starts with the smallest conditional norm. Values
+  below or at threshold tie, with larger individual norms preferred.
+  The second axis maximizes the first column's residual when that partner
+  is also held fixed. Ties within threshold favor the same priority order,
+  then problem order. A single available parameter gives a 1D design.
+* `axis_norms` and signed `axis_cosine` use projections that remove only
+  the unselected parameters. A null cosine means only one axis was
+  selected or a direction is numerically weak. For example, if observations
+  depend on x + y only, the individual parameters can compensate for each
+  other. With both fixed, the projected columns are parallel.
+
+### Grid construction and limits
+
+The design retains the bounds and recovered coordinate of each selected
+axis, adding a midpoint when the fit is at a bound. It proposes interior
+points on either side at distance `range × sqrt(cutoff) / axis_norm`
+when the signal is resolved. It then bisects the widest remaining gaps.
+Grid lines are added in order of increasing axis size, breaking ties in
+problem order. The callback reservation includes one baseline fit and
+all grid intersections with one start. Each fit reserves the optimizer
+budget per training experiment, except that a fully fixed point costs
+one callback per training experiment. If the anchors cannot fit, the
+request fails and reports the minimum cap.
+
+This is an initial grid adapted to local derivatives. The subsequent
+profile fits use a data-only objective and can shift the baseline.
+Strong nonlinearity, other minima and active bounds can invalidate the
+predicted scale. Inspect actual fits and use EOPT-165 or EOPT-167 for
+further refinement of observed crossings.
