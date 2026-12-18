@@ -121,7 +121,10 @@ def envelope(base, region, **extra):
     return task.seal(body, 'view_sha256')
 
 
-def preview(parent, tolerance, rounds, cap, *, cutoffs=None):
+def preview(parent, tolerance, rounds, cap, *, cutoffs=None, stable_shift=None):
+    if stable_shift is not None:
+        require(cutoffs is not None and type(stable_shift) in (float, int) and 0 < stable_shift <= 1,
+                'stable shift requires cutoffs and a fraction in (0, 1]')
     if cutoffs is not None:
         cutoffs = multi.validate_cutoffs(cutoffs)
     parent = Path(parent).resolve(strict=True)
@@ -157,6 +160,9 @@ def preview(parent, tolerance, rounds, cap, *, cutoffs=None):
                         first_round=first, callbacks_per_point=per_point, point_limit=limit,
                         axis_order=base['axis_order'], implementation_sha256=task.sha(__file__),
                         multilevel_sha256=task.sha(multi.__file__))
+            if stable_shift is not None:
+                import profile_stability as stability
+                body.update(stable_shift=stable_shift, stability_sha256=task.sha(stability.__file__))
             if dim == 2:
                 import profile_contours as contours
                 body['contours_sha256'] = task.sha(contours.__file__)
@@ -257,8 +263,8 @@ def evaluate(root, spec, context, replay):
                     receipts_sha256=task.digest(receipts))
 
 
-def execute(parent, root, tolerance, rounds, cap, expected, *, cutoffs=None):
-    spec, context = preview(parent, tolerance, rounds, cap, cutoffs=cutoffs)
+def execute(parent, root, tolerance, rounds, cap, expected, *, cutoffs=None, stable_shift=None):
+    spec, context = preview(parent, tolerance, rounds, cap, cutoffs=cutoffs, stable_shift=stable_shift)
     require(spec['plan_sha256'] == expected, 'refinement approval mismatch')
     root = Path(root).resolve()
     require(Path(spec['parent']) not in root.parents, 'separate refinement directory required')
@@ -280,8 +286,9 @@ def build(root):
     with task.controller(root):
         spec = task.verify(task.read(root/'refinement.json'), 'plan_sha256')
         fresh, context = preview(spec['parent'], spec['tolerance'], spec['rounds'],
-                                 spec['max_model_callbacks'], cutoffs=spec.get('cutoffs'))
-        # Read-only replay of the EOPT-165 and EOPT-167 implementations (LF and CRLF).
+                                 spec['max_model_callbacks'], cutoffs=spec.get('cutoffs'),
+                                 stable_shift=spec.get('stable_shift'))
+        # Read-only replay of previous implementations (LF and CRLF).
         # Fresh executions always require the current implementation digest.
         legacy_one = spec['schema'] == 'eonopt.profile-refinement.v1' and spec['implementation_sha256'] in (
                 'ab717d1a4f13369f0f38ecf9a9eb443b746559616244ed404f3746b2da208f3c',
@@ -289,7 +296,16 @@ def build(root):
         legacy_grid = spec['schema'] in ('eonopt.profile-refinement.v1', 'eonopt.joint-refinement.v1') and spec['implementation_sha256'] in (
                 '451d60ff79dfd4c3d63487f1d93ae3ab64d06acf7f1f5780918ba09e823ad70b',
                 '16bd2025f8f5fce8ecb164a5c073af7c69e60125794a8da043ead1bd06d9d372')
-        if legacy_one or legacy_grid:
+        legacy_multi = 'stable_shift' not in spec and spec['implementation_sha256'] in (
+            '614ca222bea035147b36392eb951f4cd02c1f90592a2b5f3d123116a5e0627d9',
+            '9d60555641101ee371afd690a41de66b48c396a1ae6d00439813e8631c9009fa')
+        if legacy_multi and spec['schema'] == multi.SCHEMA:
+            require(spec['multilevel_sha256'] in (
+                '9c80c929d86326d592cb47e4cf66dd7446a7cab3679365a7d8665e1562ad63f0',
+                '5eb9cdc2f45934da68f4816df718a7746d4188b4e2346a56e4ff7f2f81f9e5fc'),
+                'refinement source changed')
+            fresh['multilevel_sha256'] = spec['multilevel_sha256']
+        if legacy_one or legacy_grid or legacy_multi:
             fresh['implementation_sha256'] = spec['implementation_sha256']
             fresh.pop('plan_sha256')
             fresh = task.seal(fresh, 'plan_sha256')
@@ -313,16 +329,18 @@ def main():
         cmd.add_argument('--rounds', type=int, required=True)
         cmd.add_argument('--cutoffs', type=float, nargs='+',
                          help='share a new sampling budget across increasing delta chi-square cutoffs')
+        cmd.add_argument('--stable-shift', type=float,
+                         help='stop after two stable full rounds, in fractions of sampled axis spans')
         cmd.add_argument('--max-model-callbacks', type=int, required=True)
     args = parser.parse_args()
     try:
         tolerance = args.tolerance if args.y_tolerance is None else [args.tolerance, args.y_tolerance]
         controls = tolerance, args.rounds, args.max_model_callbacks
         if args.action == 'preview':
-            result = preview(args.parent, *controls, cutoffs=args.cutoffs)[0]
+            result = preview(args.parent, *controls, cutoffs=args.cutoffs, stable_shift=args.stable_shift)[0]
         else:
             result = execute(args.parent, args.root, *controls, args.expected_plan_sha256,
-                             cutoffs=args.cutoffs)
+                             cutoffs=args.cutoffs, stable_shift=args.stable_shift)
         print(task.canonical(result).decode('ascii'))
     except Exception as exc:
         parser.exit(1, f'error: {exc}\n')

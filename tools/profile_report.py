@@ -133,6 +133,17 @@ def _panel(data, level, i):
             yield (f'<p>{target["wide_cells"]} of {target["mixed_cells"]} crossing cells '
                    f'exceed the requested widths.</p>')
         yield f'<p>Run stopped · {escape(info["stop_reason"].replace("_", " "))}</p>'
+        if 'stability' in info and target:
+            monitor = info['stability']
+            check = next(t for t in monitor['levels'] if t['cutoff'] == level['cutoff'])
+            status = escape(check['status'].replace('_', ' '))
+            yield f'<small>BOUNDARY SHIFT</small><p>Last round · {status}</p>'
+            if check['max_shift'] is not None:
+                yield (f'<p>Normalized shift {check["max_shift"]:.4g} · '
+                       f'limit {monitor["tolerance"]:.4g}</p>')
+            yield f'<p>Stable rounds across all targets · {monitor["consecutive"]} / 2</p>'
+            if monitor['skipped_next_points']:
+                yield f'<p>Next round skipped · {monitor["skipped_next_points"]} points</p>'
     if i:
         previous = data['levels'][i-1]['cutoff']
         born = sum(not g['previous'] for g in groups)

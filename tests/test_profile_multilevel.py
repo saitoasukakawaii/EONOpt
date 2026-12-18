@@ -166,8 +166,21 @@ class MultiLevel(unittest.TestCase):
                 html = report.render(gui.envelope('profile-sweep', data))
                 self.assertIn(b'This cutoff was not targeted', html)
                 self.assertIn(b'4 new points', html)
-                result['region']['targets'][0]['mixed_cells'] += 1
+                # Allow pre-stability receipt replay without reviving old execution approvals.
+                legacy = dict(spec)
+                legacy.pop('plan_sha256')
+                legacy['implementation_sha256'] = '9d60555641101ee371afd690a41de66b48c396a1ae6d00439813e8631c9009fa'
+                legacy['multilevel_sha256'] = '9c80c929d86326d592cb47e4cf66dd7446a7cab3679365a7d8665e1562ad63f0'
+                legacy = task.seal(legacy, 'plan_sha256')
+                task.write(child/'refinement.json', legacy)
+                result['refinement'] = legacy
                 result.pop('view_sha256')
+                task.write(child/'regions.json', task.seal(result, 'view_sha256'))
+                self.assertEqual(regions.build(child)['refinement'], legacy)
+                with self.assertRaisesRegex(ValueError, 'approval'):
+                    regions.execute(parent, path/'legacy', .01, 3, 4, legacy['plan_sha256'],
+                                    cutoffs=legacy['cutoffs'])
+                result['region']['targets'][0]['mixed_cells'] += 1
                 task.write(child/'regions.json', task.seal(result, 'view_sha256'))
                 with self.assertRaisesRegex(ValueError, 'region replay mismatch'):
                     regions.build(child)

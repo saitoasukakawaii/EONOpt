@@ -13,6 +13,7 @@ import profile_array as array
 import profile_likelihood as profile
 import profile_multilevel as multi
 import profile_regions as regions
+import profile_stability as stability
 
 require = task.require
 
@@ -20,7 +21,8 @@ require = task.require
 def _preview(spec):
     require(spec['schema'] == multi.SCHEMA, 'multilevel refinement plan required')
     fresh, context = regions.preview(spec['parent'], spec['tolerance'], spec['rounds'],
-                                     spec['max_model_callbacks'], cutoffs=spec['cutoffs'])
+                                     spec['max_model_callbacks'], cutoffs=spec['cutoffs'],
+                                     stable_shift=spec.get('stable_shift'))
     require(task.canonical(spec) == task.canonical(fresh), 'refinement plan changed')
     return context
 
@@ -31,9 +33,30 @@ def _identity(spec, plan, p):
             'refinement arrays require single-process training models')
     require(task.sha(regions.__file__) == spec['implementation_sha256'] and
             task.sha(multi.__file__) == spec['multilevel_sha256'], 'refinement code changed')
+    if 'stable_shift' in spec:
+        require(task.sha(stability.__file__) == spec['stability_sha256'], 'stability code changed')
     return dict(plan_sha256=spec['plan_sha256'], parent_plan_sha256=plan['plan_sha256'],
                 controller_sha256=task.sha(__file__), helper_sha256=task.sha(array.__file__),
                 threads=max(e['spec'].get('threads', 1) for e in training))
+
+
+def _stable(spec, samples, parts):
+    """Recover the two latest passes from ordered checkpoints, including after restart."""
+    batches = itertools.groupby(reversed(parts), key=lambda p: p['array_sha256'])
+    for _ in range(2):
+        group = next(batches, None)
+        if group is None:
+            return False
+        before = samples.copy()
+        for part in group[1]:
+            del before[tuple(part['coordinates'])]
+        count = len(samples)-len(before)
+        _, step = multi.propose(before, spec['widths'], spec['cutoffs'], count)
+        require(step['new_points'] == count, 'inconsistent refinement round size')
+        if not stability.assess(before, samples, spec, step)['stable']:
+            return False
+        samples = before
+    return True
 
 
 def _manifest(spec, context, number, parts):
@@ -47,6 +70,8 @@ def _manifest(spec, context, number, parts):
     require(len(samples) == len(base['points']) + len(parts), 'duplicate refinement point')
     axes, step = multi.propose(samples, spec['widths'], spec['cutoffs'], spec['point_limit']-len(parts))
     if not step['new_points'] or number > spec['rounds']:
+        return None
+    if 'stable_shift' in spec and number >= 3 and _stable(spec, samples, parts):
         return None
     coords = [list(xy) for xy in itertools.product(*axes) if xy not in samples]
     require(len(coords) == step['new_points'], 'round cost mismatch')

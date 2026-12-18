@@ -100,4 +100,6 @@ def build(root, cutoffs):
         targets = {t['cutoff']: t for t in region['targets']}
         for level in body['levels']:
             level['refinement_target'] = targets.get(level['cutoff'])
+        if 'stability' in region:
+            body['refinement']['stability'] = region['stability']
     return task.seal(body, 'view_sha256')

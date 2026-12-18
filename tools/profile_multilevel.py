@@ -87,6 +87,10 @@ def refine(base, spec, solve, geometry):
     """Recompute priorities after every batch. The parent baseline stays fixed."""
     samples = {tuple(p['coordinates']): p for p in base['points']}
     history, added = [], []
+    streak = 0
+    monitor = 'stable_shift' in spec
+    if monitor:
+        import profile_stability as stability
     while True:
         remaining = spec['point_limit'] - len(added)
         axes, step = propose(samples, spec['widths'], spec['cutoffs'], remaining)
@@ -104,6 +108,11 @@ def refine(base, spec, solve, geometry):
         if len(history) == spec['rounds']:
             reason = 'round_limit'
             break
+        if streak >= 2:
+            reason = 'stable_geometry'
+            break
+        if monitor:
+            before = samples.copy()
         for xy in itertools.product(*axes):
             if xy in samples:
                 continue
@@ -115,6 +124,9 @@ def refine(base, spec, solve, geometry):
                          inside=None if delta is None else delta <= base['cutoff'])
             samples[xy] = point
             added.append(point)
+        if monitor:
+            step['stability'] = stability.assess(before, samples, spec, step)
+            streak = streak + 1 if step['stability']['stable'] else 0
         history.append(step)
 
     points = [samples[key] for key in sorted(samples)]
@@ -130,4 +142,8 @@ def refine(base, spec, solve, geometry):
     region.update(rounds=history, stop_reason=reason, targets=step['targets'],
                   unresolved_cells=step['incomplete_cells'], next_round_points=step['full_round_points'],
                   minimum_new_points=step['minimum_new_points'], new_points=len(added))
+    if monitor:
+        region['stability'] = dict(tolerance=spec['stable_shift'], consecutive=streak,
+                                   levels=history[-1]['stability']['levels'] if history else [],
+                                   skipped_next_points=step['new_points'] if reason == 'stable_geometry' else 0)
     return region

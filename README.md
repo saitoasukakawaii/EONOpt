@@ -65,6 +65,15 @@ points, and verify each round before selecting the next grid. The final
     python tools/profile_refinement_array.py prepare --plan refinement-plan.json --expected-plan-sha256 DIGEST --root refinement-job
     python tools/profile_refinement_array.py status --root refinement-job
 
+### Stop on observed boundary stability (EOPT-172)
+
+For an exploratory profile, [opt in to an earlier stopping rule](docs/gui_view.md#eopt-172--observed-boundary-stability)
+with `--stable-shift`. Both serial and checkpointed runs check every target
+after each complete round. Two consecutive stable rounds can avoid further
+model calls. Keep the default width rule when you need narrow brackets.
+
+    python tools/profile_regions.py preview --parent curve-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.01 --rounds 5 --max-model-callbacks 56 --stable-shift 0.001
+
 ## Advanced modules (EOPT-16–25)
 
 - `inference.hpp`: Gaussian process, expected improvement, Gaussian likelihood, bounded Metropolis and Fisher information eigenspace.

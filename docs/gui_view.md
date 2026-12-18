@@ -684,3 +684,65 @@ or profile-sweep request. The output uses the original refinement schema.
   attempts with the cluster operator. The controller never steals a lock
   or automatically repeats an attempt without a success receipt. Keep
   earlier round checkpoints and parent evidence for the final replay.
+
+## EOPT-172 — observed boundary stability
+
+Use `--stable-shift` with `--cutoffs` to allow early stopping when interpolated
+boundaries move little across successive refinements. The switch is optional.
+Omitting it keeps the original width, precision, round and point limits.
+Keep those limits in place even when monitoring movement.
+
+### Run a comparison
+
+Use the one-dimensional double-well example from the README. Review the
+preview, then supply its `plan_sha256` in place of DIGEST. Use a new sibling
+directory. The same JSON preview can instead be passed to the EOPT-171
+array controller. The threshold and comparison code are bound to the plan.
+
+    python profile_regions.py preview --parent curve-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.01 --rounds 5 --max-model-callbacks 56 --stable-shift 0.001
+    python profile_regions.py run --parent curve-demo/run --cutoffs 0.16 0.5 0.9 1.1 --tolerance 0.01 --rounds 5 --max-model-callbacks 56 --stable-shift 0.001 --expected-plan-sha256 DIGEST --root stable-curve
+
+For a joint grid, also specify `--y-tolerance`. The width tolerances use
+physical parameter units. The shift limit is a single dimensionless value
+in (0, 1]. Each axis is scaled to [0, 1] over its sampled extent. For
+example, 0.001 corresponds to 0.004 in a single parameter spanning −2 to 2.
+
+### How the comparison works
+
+* In one dimension, each old interval must retain its crossing count.
+  The check measures the displacement of the linearly interpolated crossing.
+* In two dimensions, each old cell must keep the same pair of crossed
+  edges or stay empty. The refined segments must form one chain between
+  the corresponding edges. The check takes the largest endpoint displacement
+  and the largest distance of an interior vertex to the previous segment.
+  Distances are Euclidean in normalized coordinates.
+* A round qualifies only when the maximum shift at **every** requested
+  cutoff is within the limit. Two consecutive qualifying rounds are
+  required. Each must include every proposed split. A partial round,
+  missing fit, threshold exactly on a sample, ambiguous or degenerate
+  segment, changed crossings, or a target with no observed crossing
+  resets the streak. After a restart the array controller reconstructs
+  comparisons from the saved points before scheduling more work.
+
+### Interpret the stop
+
+`region.rounds[i].stability.levels` records the status and maximum movement
+by cutoff. A null shift indicates a blocked comparison. The final
+`region.stability` includes the consecutive count and `skipped_next_points`,
+the number of points the next affordable round would have fitted.
+The latter excludes hypothetical later rounds. `stable_geometry` is
+reported only if another round could otherwise run. Brackets can still
+exceed the requested physical widths. The profile-sweep view and HTML
+report show the comparison for targeted cutoffs.
+
+On the synthetic curve above the width-only run added 54 points over
+four rounds. With a 0.001 shift limit it added 26 over two rounds.
+Across the four cutoffs the largest absolute crossing error against
+the analytic roots of `(x² − 1)² = cutoff` rose from about 0.000028
+to 0.000456. The check measures recent movement of the sampled geometry.
+It cannot bound true error, certify statistical coverage or detect all
+unsampled components.
+
+Completed EOPT-170/171 region files remain replayable with their recorded
+source digests. Finish an in-progress array with its original installation.
+New runs require a current preview.
