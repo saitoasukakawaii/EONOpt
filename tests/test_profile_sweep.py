@@ -16,6 +16,19 @@ import test_profile_likelihood as fixtures
 
 
 class Sweep(unittest.TestCase):
+    def test_report_limit_stops_rendering_on_first_excess_byte(self):
+        def oversized():
+            yield 'Δ'
+            yield 'xy'
+            self.fail('render continued beyond the UTF-8 byte limit')
+
+        with patch.object(gui, 'VIEW_LIMIT', 3):
+            with patch.object(report, '_fragments', return_value=iter(['Δ', 'x'])):
+                self.assertEqual(report.render({}), 'Δx'.encode())
+            with patch.object(report, '_fragments', return_value=oversized()):
+                with self.assertRaisesRegex(ValueError, 'byte limit'):
+                    report.render({})
+
     def sampled(self, base, cutoffs):
         source = task.seal(base, 'view_sha256')
         before = task.canonical(source)

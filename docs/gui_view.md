@@ -53,7 +53,9 @@ canonical envelope, not simply two self-consistent hashes. Hashes are not
 signatures or authentication.
 
 Request JSON is bounded to 1 MiB and the canonical published envelope to
-64 MiB, including newline; all upstream evidence/work limits also apply.
+64 MiB, including newline. All upstream evidence and work limits also apply.
+Profile HTML export checks the same 64 MiB ceiling as it encodes each
+UTF-8 fragment. An oversized panel stops rendering before publication.
 Output must be a new file outside the task or shard directories and must
 not alias the request or explicit input files. Atomic no-clobber publication
 requires a filesystem supporting hard links; build never replaces an old

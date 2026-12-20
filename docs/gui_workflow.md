@@ -11,7 +11,11 @@ native solver or accept arbitrary periodic models.
 Each entry in eonopt.gui-workflow-request.v1 has model_id, case_id, kind,
 request (path to the corresponding existing gui_view request), and
 expected_envelope_sha256 (from the separately approved audited view).
-The model/case pair is unique. The workflow recomputes each independent
+The model/case pair is unique. Before any provider audit, the workflow
+checks every entry, validates each approval as 64 lowercase hexadecimal
+digits and resolves child requests and output exclusions. A malformed
+entry at the end therefore costs no earlier provider replays.
+The workflow recomputes each independent
 audit, compares the approved digest, preserves each complete provider
 envelope and its qualifications/units, and publishes without clobbering.
 An inverse covariance, sensitivity sampling interval and prospective

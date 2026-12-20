@@ -29,6 +29,7 @@ private:
 
 class BudgetExhausted : public std::runtime_error {
 public: BudgetExhausted() : std::runtime_error("model evaluation budget exhausted") {} };
+namespace detail { class JacobianPlan; }
 class Evaluator {
 public:
     Evaluator(ParameterSpace space, Model model,
@@ -41,6 +42,8 @@ public:
     Vector evaluate(const Vector& unit);
     double scalar(const Vector& unit);
 private:
+    friend class detail::JacobianPlan;
+    Vector evaluate_physical(const Vector& validated);
     ParameterSpace space_;
     Model model_;
     std::size_t limit_, calls_ = 0, outputs_ = 0;
@@ -70,6 +73,8 @@ struct MorrisResult { Vector mean, mean_absolute, standard_deviation; std::size_
 MorrisResult morris(Evaluator&, std::size_t trajectories, unsigned levels, std::uint64_t seed);
 
 // Output rows, parameter columns; unit-coordinate derivatives by default.
+// Validate every stencil and the full call budget before evaluating the model.
+// A step that collapses in unit or physical coordinates throws invalid_argument.
 Matrix jacobian(Evaluator&, const Vector& unit, double step = 1e-5, bool physical = false);
 // Reuse an already evaluated baseline (e.g. a least-squares backend).
 Matrix jacobian_from_baseline(Evaluator&, const Vector& unit, const Vector& baseline,

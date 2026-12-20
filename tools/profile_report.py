@@ -1,6 +1,7 @@
 """Render a verified profile-sweep GUI view as a standalone, script-free report."""
 import argparse
 from html import escape
+from io import BytesIO
 import math
 from pathlib import Path
 
@@ -172,30 +173,39 @@ def _panel(data, level, i):
     yield '</aside></section>'
 
 
-def render(view):
+def _fragments(view):
     data = view['payload']
     levels = data['levels']
     rules = ''.join(f'#level{i}:checked~#panel{i}{{display:grid}}' for i in range(len(levels)))
     names = ' × '.join(map(escape, data['axis_order']))
     title = 'Joint profile' if len(data['axes']) == 2 else 'Parameter profile'
-    parts = [f"""<!doctype html><html lang="en"><meta charset="utf-8">
+    yield f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EONOpt · {names} · Profile sweep</title><style>{STYLE}{rules}</style>
 <main><header><small>EONOpt &nbsp; / &nbsp; PROFILE LIKELIHOOD</small>
 <h1>{title} · {names}</h1><p>Baseline χ² {data['baseline_chi2']:.6g} · {len(data['delta_chi2'])} samples ·
 Original cutoff {data['source']['original_cutoff']:g}</p></header>
-<p>Choose a Δχ² cutoff</p>"""]
+<p>Choose a Δχ² cutoff</p>"""
     default = next((i for i, level in enumerate(levels)
                     if level['cutoff'] == data['source']['original_cutoff']), 0)
     for i, level in enumerate(levels):
         checked = ' checked' if i == default else ''
-        parts.append(f'<input type="radio" name="level" id="level{i}"{checked}>'
-                     f'<label for="level{i}">{level["cutoff"]}</label>')
+        yield (f'<input type="radio" name="level" id="level{i}"{checked}>'
+               f'<label for="level{i}">{level["cutoff"]}</label>')
     for i, level in enumerate(levels):
-        parts.extend(_panel(data, level, i))
-    parts.append(f'<footer>{escape(data["scope"])}<p>Verified view · '
-                 f'<code>{escape(view["envelope_sha256"])}</code></p></footer></main></html>')
-    return ''.join(parts).encode('utf-8')
+        yield from _panel(data, level, i)
+    yield (f'<footer>{escape(data["scope"])}<p>Verified view · '
+           f'<code>{escape(view["envelope_sha256"])}</code></p></footer></main></html>')
+
+
+def render(view):
+    """Enforce the publication limit as repeated SVG panels expand the input."""
+    with BytesIO() as output:
+        for fragment in _fragments(view):
+            data = fragment.encode('utf-8')
+            gui.require(output.tell() + len(data) <= gui.VIEW_LIMIT, 'view byte limit')
+            output.write(data)
+        return output.getvalue()
 
 
 def export(request, view, output):

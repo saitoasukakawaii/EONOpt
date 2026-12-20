@@ -16,6 +16,27 @@ import gui_inverse_plan as planner
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_invalid_late_entry_does_not_start_audit(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'job').mkdir()
+            request, output = root/'workflow.json', root/'result.json'
+            child = dict(schema=gui.REQUEST, kind='inverse-task', evidence={'root':'job'})
+            (root/'child.json').write_bytes(gui.canonical(child))
+            first = dict(model_id='a', case_id='fit', kind='inverse-task',
+                         request='child.json', expected_envelope_sha256='0'*64)
+            second = dict(first, model_id='b')
+            for last, error in ((first, 'duplicate'), (dict(second, request='workflow.json'), 'alias'),
+                                (dict(second, expected_envelope_sha256=1), 'digest'),
+                                (dict(second, expected_envelope_sha256='x'*64), 'digest'),
+                                (dict(second, kind='profile-regions'), 'provider mismatch')):
+                with self.subTest(last=last), patch.object(gui, 'audit_payload') as audit:
+                    request.write_bytes(gui.canonical(dict(schema=workflow.REQUEST, entries=[first,last])))
+                    with self.assertRaisesRegex(ValueError, error):
+                        workflow.build(request, output)
+                    audit.assert_not_called()
+                    self.assertFalse(output.exists())
+
     def test_all_providers_and_tamper(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

@@ -14,6 +14,16 @@ void unit_point(const Vector& x, std::size_t n) {
     require(x.size() == n, "parameter dimension mismatch");
     for (double v : x) require(std::isfinite(v) && v >= 0 && v <= 1, "coordinate outside [0,1]");
 }
+// Both full points and individual stencil entries use the same endpoint rules.
+double physical_coordinate(const Parameter& p, double u) {
+    if (u == 0) return p.lower;
+    if (u == 1) return p.upper;
+    const double x = p.scale == Scale::logarithmic
+        ? std::exp(std::log(p.lower) + u * (std::log(p.upper) - std::log(p.lower)))
+        : p.lower + u * (p.upper - p.lower);
+    if (!std::isfinite(x)) throw std::overflow_error("parameter transform overflow");
+    return std::clamp(x, p.lower, p.upper);
+}
 std::size_t product(std::size_t n, std::size_t d) {
     if (d && n > std::numeric_limits<std::size_t>::max() / d) throw std::length_error("design size overflow");
     return n*d;
@@ -80,15 +90,7 @@ Vector ParameterSpace::normalize(const Vector& x) const {
 }
 Vector ParameterSpace::denormalize(const Vector& u) const {
     unit_point(u,size()); Vector x(size());
-    for (std::size_t i=0;i<size();++i) {
-        const auto& p=parameters_[i];
-        if (u[i]==0) x[i]=p.lower;
-        else if (u[i]==1) x[i]=p.upper;
-        else if (p.scale==Scale::logarithmic) x[i]=std::exp(std::log(p.lower)+u[i]*(std::log(p.upper)-std::log(p.lower)));
-        else x[i]=p.lower+u[i]*(p.upper-p.lower);
-        if (!std::isfinite(x[i])) throw std::overflow_error("parameter transform overflow");
-        x[i]=std::clamp(x[i],p.lower,p.upper);
-    }
+    for (std::size_t i=0;i<size();++i) x[i]=physical_coordinate(parameters_[i],u[i]);
     return x;
 }
 Vector ParameterSpace::physical_per_unit(const Vector& u) const {
@@ -103,7 +105,9 @@ Vector ParameterSpace::physical_per_unit(const Vector& u) const {
 Evaluator::Evaluator(ParameterSpace space, Model model, std::size_t limit)
     : space_(std::move(space)),model_(std::move(model)),limit_(limit) { require(bool(model_),"empty model"); }
 Vector Evaluator::evaluate(const Vector& unit) {
-    const auto x=space_.denormalize(unit);
+    return evaluate_physical(space_.denormalize(unit));
+}
+Vector Evaluator::evaluate_physical(const Vector& x) {
     if (calls_==limit_) throw BudgetExhausted();
     ++calls_; // failed attempts count, invalid coordinates do not
     auto y=model_(x);
@@ -201,34 +205,85 @@ MorrisResult morris(Evaluator& e,std::size_t trajectories,unsigned levels,std::u
     }
     return r;
 }
-Matrix jacobian_from_baseline(Evaluator& e,const Vector& u,const Vector& y,double step,bool physical) {
-    unit_point(u,e.space().size()); require(!y.empty() && std::isfinite(step)&&step>0&&step<=0.5,"invalid derivative arguments"); finite(y);
-    preflight(e,product(2,u.size())); Matrix J(y.size(),Vector(u.size()));
-    const auto dx=physical?e.space().physical_per_unit(u):Vector(u.size(),1.0);
-    for(std::size_t j=0;j<u.size();++j) {
-        Vector a=u,b=u; // central stencil if possible, else second-order one-sided
-        if(u[j]>=step && 1-u[j]>=step) { a[j]=u[j]-step; b[j]=u[j]+step; }
-        else {
-            const double h=std::min(step, (u[j]<=0.5?1-u[j]:u[j])/2);
-            const double signed_h=u[j]<=0.5?h:-h;
-            a[j]=u[j]+signed_h; b[j]=std::clamp(u[j]+2*signed_h,0.0,1.0);
+namespace detail {
+// Only the perturbed coordinate changes between calls. Keep O(d) physical
+// coordinates and signed offsets, without materializing a 2d-by-d design.
+class JacobianPlan {
+    struct Stencil {
+        double a, b;
+        long double h1, h2;
+    };
+    Vector center_, scale_;
+    std::vector<Stencil> columns_;
+
+    static Stencil stencil(const Parameter& p, double u, double x, double step) {
+        double a = u - step, b = u + step;
+        if (u < step || 1-u < step) {
+            const double h = std::min(step, (u <= 0.5 ? 1-u : u)/2);
+            const double signed_h = u <= 0.5 ? h : -h;
+            a = u + signed_h;
+            b = std::clamp(u + 2*signed_h, 0.0, 1.0);
         }
-        const long double h1=static_cast<long double>(a[j])-u[j], h2=static_cast<long double>(b[j])-u[j];
-        if(h1==0||h2==0||h1==h2) throw std::invalid_argument("derivative perturbation not representable");
-        auto ya=e.evaluate(a),yb=e.evaluate(b);
-        if(ya.size()!=y.size()||yb.size()!=y.size()) throw std::domain_error("derivative output mismatch");
-        for(std::size_t i=0;i<y.size();++i) {
-            // Quadratic interpolant derivative, valid for unequal signed offsets.
-            const auto slope1=(static_cast<long double>(ya[i])-y[i])/h1;
-            const auto slope2=(static_cast<long double>(yb[i])-y[i])/h2;
-            J[i][j]=checked(((h2*slope1-h1*slope2)/(h2-h1))/dx[j]);
-        }
+        require(a != u && b != u && a != b, "derivative perturbation not representable");
+        const auto xa = physical_coordinate(p, a), xb = physical_coordinate(p, b);
+        if (xa == x || xb == x || xa == xb)
+            throw std::invalid_argument("physical derivative perturbation collapsed for " + p.name);
+        return {xa, xb, static_cast<long double>(a)-u, static_cast<long double>(b)-u};
     }
-    return J;
+
+public:
+    JacobianPlan(const ParameterSpace& space, const Vector& u, double step, bool physical)
+        : center_(space.denormalize(u)),
+          scale_(physical ? space.physical_per_unit(u) : Vector(u.size(), 1.0)) {
+        columns_.reserve(u.size());
+        for (std::size_t j = 0; j < u.size(); ++j)
+            columns_.push_back(stencil(space.parameters()[j], u[j], center_[j], step));
+    }
+
+    static Matrix run(Evaluator& e, const Vector& u, const Vector* baseline, double step, bool physical) {
+        unit_point(u, e.space().size());
+        require(std::isfinite(step) && step > 0 && step <= 0.5, "invalid derivative step");
+        if (baseline) {
+            require(!baseline->empty(), "empty derivative baseline");
+            finite(*baseline);
+            if (e.outputs_ && e.outputs_ != baseline->size())
+                throw std::domain_error("derivative output mismatch");
+        }
+        preflight(e, product(2, u.size()) + (baseline ? 0 : 1));
+        const JacobianPlan plan(e.space(), u, step, physical);
+        if (baseline) return plan.apply(e, *baseline);
+        return plan.apply(e, e.evaluate_physical(plan.center_));
+    }
+
+private:
+    Matrix apply(Evaluator& e, const Vector& y) const {
+        Matrix J(y.size(), Vector(columns_.size()));
+        Vector x = center_;
+        for (std::size_t j = 0; j < columns_.size(); ++j) {
+            const auto& s = columns_[j];
+            x[j] = s.a;
+            const auto ya = e.evaluate_physical(x);
+            if (ya.size() != y.size()) throw std::domain_error("derivative output mismatch");
+            x[j] = s.b;
+            const auto yb = e.evaluate_physical(x);
+            x[j] = center_[j];
+            for (std::size_t i = 0; i < y.size(); ++i) {
+                // Quadratic interpolant in unit coordinates, including one-sided steps.
+                const auto slope1 = (static_cast<long double>(ya[i])-y[i])/s.h1;
+                const auto slope2 = (static_cast<long double>(yb[i])-y[i])/s.h2;
+                J[i][j] = checked(((s.h2*slope1-s.h1*slope2)/(s.h2-s.h1))/scale_[j]);
+            }
+        }
+        return J;
+    }
+};
+} // namespace detail
+
+Matrix jacobian_from_baseline(Evaluator& e,const Vector& u,const Vector& y,double step,bool physical) {
+    return detail::JacobianPlan::run(e, u, &y, step, physical);
 }
 Matrix jacobian(Evaluator& e,const Vector& u,double step,bool physical) {
-    unit_point(u,e.space().size()); require(std::isfinite(step)&&step>0&&step<=0.5,"invalid derivative step");
-    preflight(e,product(2,u.size())+1); auto y=e.evaluate(u); return jacobian_from_baseline(e,u,y,step,physical);
+    return detail::JacobianPlan::run(e, u, nullptr, step, physical);
 }
 const char* to_string(StopReason r) noexcept {
     switch(r) { case StopReason::converged:return "converged"; case StopReason::evaluation_limit:return "evaluation_limit";

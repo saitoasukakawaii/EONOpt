@@ -17,6 +17,10 @@ Optional CMake switches: EONOPT_WITH_NLOPT, EONOPT_WITH_CERES, EONOPT_WITH_OPENT
 
 See [execution contracts](docs/execution.md) and [acceptance ledger](docs/roadmap.md). Source existence does not imply third-party or physical-solver validation. The project does not yet have an owner-selected license.
 
+The [architecture review](docs/architecture.md) maps the native library, installed
+workbench and evidence replay. It includes the EOPT-174 Jacobian benchmark,
+package component names and checks for extending the workbench.
+
 Keep large solver results on the compute server. Reuse previously accepted solver benchmarks when inputs, code and environment are unchanged.
 
 ### Compare profile likelihood cutoffs (EOPT-168)

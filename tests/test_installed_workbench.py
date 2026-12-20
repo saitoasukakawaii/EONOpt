@@ -21,6 +21,9 @@ def main():
         root=Path(d);tools=root/"relocated tools"
         shutil.copytree(source,tools)
         work=root/"experiment";work.mkdir()
+        layout = Path(__file__).resolve().with_name("test_workbench_layout.py")
+        subprocess.run([sys.executable, "-I", "-S", "-B", str(layout), "--installed", str(tools)],
+                       cwd=work, check=True)
         model=work/"model.py"
         model.write_text("import json,sys\nx=json.load(open('parameters.json'))['x']\n"
                          "json.dump({'responses':[x*float(sys.argv[1])]},open('responses.json','w'))\n",encoding="utf-8")

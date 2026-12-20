@@ -60,6 +60,39 @@ void derivatives() {
     }
     check(e.calls()==30,"Jacobian count");
 }
+void derivative_plan() {
+    // Unit offsets can be distinct even when the solver would see three identical values.
+    ParameterSpace narrow({{"a",0,1},{"b",1e16,1e16+4}});
+    Evaluator e(narrow, scalar_model([](const Vector& x){return x[1];}), 5);
+    const Vector u{.5,.5};
+    throws<std::invalid_argument>([&]{jacobian(e,u,1e-5,true);});
+    throws<std::invalid_argument>([&]{jacobian_from_baseline(e,u,{1e16+2});});
+    check(e.calls()==0,"collapsed physical stencil spent calls");
+    near(jacobian(e,u,.5,true)[0][1],1.,0,"representable physical stencil");
+    check(e.remaining()==0,"exact budget");
+
+    Evaluator tiny(unit(2), scalar_model([](const Vector& x){return x[0];}));
+    throws<std::invalid_argument>([&]{jacobian(tiny,{0,.5},1e-20);});
+    check(tiny.calls()==0,"invalid last column spent calls");
+    Evaluator short_budget(unit(2), scalar_model([](const Vector& x){return x[0];}), 3);
+    throws<BudgetExhausted>([&]{jacobian(short_budget,u);});
+    throws<BudgetExhausted>([&]{jacobian_from_baseline(short_budget,u,{.5});});
+    check(short_budget.calls()==0,"partial stencil on budget failure");
+
+    Matrix seen;
+    Evaluator cached(unit(2), [&](const Vector& x){
+        seen.push_back(x);
+        return Vector{x[0]+2*x[1],x[0]*x[1]};
+    }, 5);
+    const auto J=jacobian_from_baseline(cached,{0,1},{2,0},.25);
+    check(J==Matrix{{1,2},{1,0}},"one-sided cached Jacobian");
+    check(seen==Matrix{{.25,1},{.5,1},{0,.75},{0,.5}},"perturbation order or baseline reuse");
+    throws<std::domain_error>([&]{jacobian_from_baseline(cached,{0,1},{2});});
+    check(cached.calls()==4,"known baseline mismatch spent calls");
+    Evaluator failure(unit(1), [](const Vector&)->Vector{throw std::runtime_error("model failed");});
+    throws<std::runtime_error>([&]{jacobian_from_baseline(failure,{.5},{0});});
+    check(failure.calls()==1,"failed perturbation accounting");
+}
 void optimizer() {
     auto s=unit(2); const ScalarModel f=[](auto& x){return std::pow(x[0]-0.37,2)+2*std::pow(x[1]-1.4,2);};
     auto r=pattern_search(s,f,{0,0});check(r.stop==StopReason::converged,"optimization status");near(r.parameters[0],0.37,2e-7,"interior optimum");near(r.parameters[1],1,0,"bound optimum");near(r.objective,0.32,1e-12,"objective");
@@ -98,7 +131,7 @@ void adapters() {
     if(!enabled) throw std::runtime_error("no optional backend enabled");
 }
 int main(int argc,char** argv) {
-    const std::map<std::string,void(*)()> tests{{"space",space_test},{"sampling",sampling},{"sobol",sobol},{"ishigami",ishigami},{"morris",morris_test},{"derivatives",derivatives},{"optimizer",optimizer},{"calibration",calibration},{"errors",errors},{"adapters",adapters}};
+    const std::map<std::string,void(*)()> tests{{"space",space_test},{"sampling",sampling},{"sobol",sobol},{"ishigami",ishigami},{"morris",morris_test},{"derivatives",derivatives},{"derivative_plan",derivative_plan},{"optimizer",optimizer},{"calibration",calibration},{"errors",errors},{"adapters",adapters}};
     try { if(argc!=2)throw std::invalid_argument("test name required");tests.at(argv[1])();std::cout<<"PASS "<<argv[1]<<'\n';return 0; }
     catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }
